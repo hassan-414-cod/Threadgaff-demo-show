@@ -15,6 +15,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { AdminProductEditorComponent } from './admin-product-editor.component';
 import { AdminHomeComponent, HomeSection } from './admin-home.component';
 import { AdminAttributesComponent } from './admin-attributes.component';
+import { AdminPricingComponent } from './admin-pricing.component';
 import { SwatchToggleComponent } from '../../shared/swatch-toggle.component';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
 
@@ -30,9 +31,10 @@ type AdminView =
   | 'enquiries'
   | 'quotations'
   | 'invoices'
-  | 'settings';
+  | 'settings'
+  | 'pricing';
 type CatalogMode = 'collections' | 'extras';
-type ProductNav = 'all' | 'add' | 'brands' | 'categories' | 'attributes';
+type ProductNav = 'all' | 'add' | 'brands' | 'categories' | 'attributes' | 'pricing';
 
 interface ProductEditorState {
   productId: string | null;
@@ -40,6 +42,8 @@ interface ProductEditorState {
   categoryName: string;
   lockCategory: boolean;
   startStandalone: boolean;
+  /** Editor step to open on (2 = Details & Pricing). */
+  startStep?: number;
 }
 
 interface CategoryTreeListRow {
@@ -60,6 +64,7 @@ interface CategoryTreeListRow {
     AdminSalesDeskComponent,
     AdminHomeComponent,
     AdminAttributesComponent,
+    AdminPricingComponent,
     SwatchToggleComponent,
   ],
   template: `
@@ -137,6 +142,14 @@ interface CategoryTreeListRow {
                 (click)="goProducts('attributes')"
               >
                 Attributes
+              </button>
+              <button
+                type="button"
+                class="nav-sub-btn"
+                [class.active]="view() === 'pricing' && !editor()"
+                (click)="goProducts('pricing')"
+              >
+                Pricing
               </button>
             </div>
           }
@@ -220,6 +233,8 @@ interface CategoryTreeListRow {
             (deleted)="onProductDeleted()"
             (categoriesChanged)="reloadCollections()"
             (openFilters)="goFiltersFromEditor()"
+            (openPricing)="goProducts('pricing')"
+            [startStep]="ed.startStep || 1"
           />
         } @else {
           @if (view() === 'home') {
@@ -894,6 +909,10 @@ interface CategoryTreeListRow {
 
         @if (view() === 'attributes') {
           <tg-admin-attributes />
+        }
+
+        @if (view() === 'pricing') {
+          <tg-admin-pricing [products]="products()" (edit)="editProductPricing($event)" />
         }
 
         @if (view() === 'enquiries') {
@@ -2211,7 +2230,8 @@ export class AdminPageComponent implements OnInit {
       v === 'brands' ||
       v === 'categories' ||
       v === 'attributes' ||
-      v === 'collections'
+      v === 'collections' ||
+      v === 'pricing'
     );
   }
 
@@ -2258,6 +2278,8 @@ export class AdminPageComponent implements OnInit {
       this.catalogMode.set('collections');
     } else if (tab === 'attributes') {
       this.view.set('attributes');
+    } else if (tab === 'pricing') {
+      this.view.set('pricing');
     }
     this.syncAdminUrl();
   }
@@ -2329,6 +2351,13 @@ export class AdminPageComponent implements OnInit {
       startStandalone: !(p.categoryId || p.category?.id),
     });
     this.syncAdminUrl();
+  }
+
+  /** From Products → Pricing: open the product on its Details & Pricing step. */
+  editProductPricing(p: Product) {
+    this.editProduct(p);
+    const ed = this.editor();
+    if (ed) this.editor.set({ ...ed, startStep: 2 });
   }
 
   closeEditor() {
@@ -3311,6 +3340,7 @@ export class AdminPageComponent implements OnInit {
       'quotations',
       'invoices',
       'settings',
+      'pricing',
     ];
     // Older links: the Filters and Site Outlook pages are tabs of the Home page now.
     const legacy: Record<string, HomeSection> = { filters: 'filters', outlook: 'texts' };

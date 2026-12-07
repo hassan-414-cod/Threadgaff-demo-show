@@ -24,8 +24,10 @@ import {
 export const COVER_STORE_SLUG = 'category-cover-images';
 /** Slug of the hidden system product that stores the editable site texts (Home page → Texts). */
 export const SITE_SETTINGS_SLUG = 'site-settings';
+/** Slug of the hidden, inactive (admin-only) system product that stores the pricing calculators. */
+export const PRICING_BOOK_SLUG = 'pricing-calculator';
 /** System products are never shown in any product list. */
-export const SYSTEM_PRODUCT_SLUGS: readonly string[] = [COVER_STORE_SLUG, SITE_SETTINGS_SLUG];
+export const SYSTEM_PRODUCT_SLUGS: readonly string[] = [COVER_STORE_SLUG, SITE_SETTINGS_SLUG, PRICING_BOOK_SLUG];
 
 export type TagKind = 'tag' | 'brand';
 

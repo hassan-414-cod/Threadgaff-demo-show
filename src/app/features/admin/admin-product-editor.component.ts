@@ -24,6 +24,7 @@ import { firstValueFrom, forkJoin, from, of, timer, throwError, timeout } from '
 import { catchError, filter, map, switchMap, retry, tap } from 'rxjs/operators';
 import { UploadGate } from '../../core/utils/upload-gate';
 import { AuthService } from '../../core/services/auth.service';
+import { AdminPricingCalculatorComponent } from './admin-pricing-calculator.component';
 import {
   BUILTIN_FILTERS,
   customFilterDefinitions,
@@ -173,7 +174,7 @@ const DEFAULT_BRAND_NAMES = [
 @Component({
   selector: 'tg-admin-product-editor',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, AdminPricingCalculatorComponent],
   template: `
     <div class="editor">
       <div class="topbar">
@@ -440,6 +441,14 @@ const DEFAULT_BRAND_NAMES = [
                 }
               </div>
             </section>
+
+            <tg-admin-pricing-calculator
+              [class.step-off]="step() !== 2"
+              [productId]="productId || persistedId"
+              [slug]="form.slug"
+              [productName]="form.name"
+              (openSettings)="openPricing.emit()"
+            />
 
             <section class="ui-card" id="cardDecoration" [class.step-off]="step() !== 3">
               <div class="ui-card-h">
@@ -2155,6 +2164,8 @@ export class AdminProductEditorComponent implements OnChanges {
   private readonly host = inject(ElementRef<HTMLElement>);
 
   @Input() productId: string | null = null;
+  /** Step to open an existing product on (2 = Details & Pricing, from Products → Pricing). */
+  @Input() startStep = 1;
   @Input() collections: Category[] = [];
   @Input() existingProducts: Product[] = [];
   @Input() categoryId: string | null = null;
@@ -2169,9 +2180,11 @@ export class AdminProductEditorComponent implements OnChanges {
   @Output() categoriesChanged = new EventEmitter<void>();
   /** Asks the admin shell to open Home page → Filters. */
   @Output() openFilters = new EventEmitter<void>();
+  /** Asks the admin shell to open Products → Pricing (shared pricing settings). */
+  @Output() openPricing = new EventEmitter<void>();
 
   /** Set after first successful create so retries update instead of duplicating. */
-  private persistedId: string | null = null;
+  persistedId: string | null = null;
 
   readonly templates = TEMPLATES;
   readonly materials = MATERIALS;
@@ -2317,7 +2330,7 @@ export class AdminProductEditorComponent implements OnChanges {
     const incomingCategory = this.categoryId || '';
     if (this.productId) {
       if (this.loadedProductId !== this.productId) {
-        this.step.set(1);
+        this.step.set(Math.min(this.steps.length, Math.max(1, this.startStep || 1)));
         this.loadedProductId = this.productId;
         this.persistedId = this.productId;
         this.loadProduct(this.productId);
