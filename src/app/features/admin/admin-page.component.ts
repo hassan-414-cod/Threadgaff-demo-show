@@ -16,6 +16,7 @@ import { AdminProductEditorComponent } from './admin-product-editor.component';
 import { AdminHomeComponent, HomeSection } from './admin-home.component';
 import { AdminAttributesComponent } from './admin-attributes.component';
 import { AdminPricingComponent } from './admin-pricing.component';
+import { AdminSpecsImportComponent } from './admin-specs-import.component';
 import { SwatchToggleComponent } from '../../shared/swatch-toggle.component';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
 
@@ -32,9 +33,10 @@ type AdminView =
   | 'quotations'
   | 'invoices'
   | 'settings'
-  | 'pricing';
+  | 'pricing'
+  | 'specs';
 type CatalogMode = 'collections' | 'extras';
-type ProductNav = 'all' | 'add' | 'brands' | 'categories' | 'attributes' | 'pricing';
+type ProductNav = 'all' | 'add' | 'brands' | 'categories' | 'attributes' | 'pricing' | 'specs';
 
 interface ProductEditorState {
   productId: string | null;
@@ -65,6 +67,7 @@ interface CategoryTreeListRow {
     AdminHomeComponent,
     AdminAttributesComponent,
     AdminPricingComponent,
+    AdminSpecsImportComponent,
     SwatchToggleComponent,
   ],
   template: `
@@ -150,6 +153,14 @@ interface CategoryTreeListRow {
                 (click)="goProducts('pricing')"
               >
                 Pricing
+              </button>
+              <button
+                type="button"
+                class="nav-sub-btn"
+                [class.active]="view() === 'specs' && !editor()"
+                (click)="goProducts('specs')"
+              >
+                Specs import
               </button>
             </div>
           }
@@ -913,6 +924,10 @@ interface CategoryTreeListRow {
 
         @if (view() === 'pricing') {
           <tg-admin-pricing [products]="products()" (edit)="editProductPricing($event)" />
+        }
+
+        @if (view() === 'specs') {
+          <tg-admin-specs-import [products]="products()" (done)="loadCatalog()" />
         }
 
         @if (view() === 'enquiries') {
@@ -2231,7 +2246,8 @@ export class AdminPageComponent implements OnInit {
       v === 'categories' ||
       v === 'attributes' ||
       v === 'collections' ||
-      v === 'pricing'
+      v === 'pricing' ||
+      v === 'specs'
     );
   }
 
@@ -2278,6 +2294,8 @@ export class AdminPageComponent implements OnInit {
       this.catalogMode.set('collections');
     } else if (tab === 'attributes') {
       this.view.set('attributes');
+    } else if (tab === 'specs') {
+      this.view.set('specs');
     } else if (tab === 'pricing') {
       this.view.set('pricing');
     }
@@ -3341,6 +3359,7 @@ export class AdminPageComponent implements OnInit {
       'invoices',
       'settings',
       'pricing',
+      'specs',
     ];
     // Older links: the Filters and Site Outlook pages are tabs of the Home page now.
     const legacy: Record<string, HomeSection> = { filters: 'filters', outlook: 'texts' };

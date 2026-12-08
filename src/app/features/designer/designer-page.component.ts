@@ -27,7 +27,8 @@ import { MultiSelectComponent } from '../../shared/multi-select.component';
 import { PlacementPictureComponent } from '../../shared/placement-picture.component';
 import { FadeInDirective } from '../../shared/fade-in.directive';
 import { hasDisplayHex } from '../../core/utils/hex';
-import { cardDescription } from '../../core/utils/description';
+import { cardDescription, isPackedMerchText } from '../../core/utils/description';
+import { specRows, specsOf } from '../../core/utils/product-specs';
 import {
   DESIGN_UPLOAD_ACCEPT,
   DESIGN_UPLOAD_MAX_BYTES,
@@ -130,6 +131,21 @@ const ZOOM_MAX = 250;
             </p>
           </header>
 
+          @if (productSpecRows().length || fullDescription()) {
+            <details class="spec-panel">
+              <summary>Product details &amp; specifications</summary>
+              @if (fullDescription()) {
+                <p class="spec-desc">{{ fullDescription() }}</p>
+              }
+              @if (productSpecRows().length) {
+                <dl class="spec-dl">
+                  @for (r of productSpecRows(); track r.label) {
+                    <div><dt>{{ r.label }}</dt><dd>{{ r.value }}</dd></div>
+                  }
+                </dl>
+              }
+            </details>
+          }
           <tg-order-journey [stage]="journeyStage()" />
           <nav class="stepper-card" aria-label="Design steps">
             <ol class="stepper">
@@ -1036,6 +1052,14 @@ const ZOOM_MAX = 250;
     .tier-title { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
     .tier-row { display: flex; justify-content: space-between; font-size: 0.78rem; padding: 5px 0; border-bottom: 1px solid #efeae0; }
     .tier-note { margin: 8px 0 0; font-size: 0.68rem; color: var(--muted); }
+    .spec-panel { margin: 0 0 14px; background: #fff; border: 1px solid #e4e0d6; border-radius: 12px; padding: 10px 14px; }
+    .spec-panel summary { cursor: pointer; font-weight: 700; font-size: 0.84rem; }
+    .spec-desc { margin: 10px 0 6px; font-size: 0.86rem; line-height: 1.5; }
+    .spec-dl { margin: 8px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; }
+    .spec-dl div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid #efeae0; padding: 4px 0; font-size: 0.78rem; }
+    .spec-dl dt { color: var(--muted); }
+    .spec-dl dd { margin: 0; font-weight: 600; text-align: right; }
+    @media (max-width: 700px) { .spec-dl { grid-template-columns: 1fr; } }
     .tier-row.on { font-weight: 700; background: #eef2ea; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; }
     .price-live { margin-top: 10px; padding: 9px 12px; border-radius: 8px; background: #eef2ea; color: #2f3b2a; font-size: 0.82rem; }
     .price-live.warn, .moq-warn { background: #fbf3df; color: #6d5313; }
@@ -1421,6 +1445,16 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
       if (this.privateLabelValues().includes(opt.value)) add('private_label', opt.label);
     }
     return Math.round(n * 100) / 100;
+  });
+
+  /** Written specs from the admin (fabric, composition, GSM…); only filled fields. */
+  readonly productSpecRows = computed(() => specRows(specsOf(this.product())));
+  /** The full description, when it says more than the card line already shown under the name. */
+  readonly fullDescription = computed(() => {
+    const p = this.product();
+    const full = (p?.description || '').trim();
+    if (!full || isPackedMerchText(full)) return '';
+    return full === this.descriptionFor(p!).trim() ? '' : full;
   });
 
   /** Prices the admin published for this product (null when prices are off or it has none). */

@@ -22,6 +22,7 @@ const SYSTEM_CODES = [
   'private_label',
   'price_range',
   'service_addons',
+  'product_specs',
   'brand',
 ];
 

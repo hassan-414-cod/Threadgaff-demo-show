@@ -32,6 +32,7 @@ import {
   isCustomFilterCode,
 } from '../../core/utils/filters';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
+import { PRODUCT_SPECS_CODE, ProductSpecs, SPEC_FIELDS, emptySpecs, serializeSpecs, specsOf } from '../../core/utils/product-specs';
 import { VariantFiltersService } from '../../core/services/variant-filters.service';
 import { ColourTonesService } from '../../core/services/colour-tones.service';
 import { MAX_EXTRA_TONES, cleanTones, normTone, toneBackground } from '../../core/utils/colour-tones';
@@ -402,6 +403,34 @@ const DEFAULT_BRAND_NAMES = [
                   placeholder="Shown on product cards next to Customise"
                 ></textarea>
                 <p class="field-hint">This is the default card description. A variant can override it below.</p>
+              </div>
+              <div class="row-gap">
+                <label>Product description (full)</label>
+                <textarea
+                  [(ngModel)]="form.description"
+                  name="description"
+                  rows="4"
+                  placeholder="The full product description customers read in the Custom Designer"
+                ></textarea>
+                <p class="field-hint">Shown under the product name in the Custom Designer. Used on cards when the short description is empty.</p>
+              </div>
+              <div class="row-gap specs-block">
+                <label>Specifications</label>
+                <p class="field-hint">Fill what you know; empty fields are not shown to customers. Gender, fit, material, sleeve and GSM range are set with Filters below.</p>
+                <div class="specs-grid">
+                  @for (f of specFields; track f.key) {
+                    <div [class.wide]="f.wide">
+                      <label [attr.for]="'spec-' + f.key">{{ f.label }}</label>
+                      <input
+                        type="text"
+                        [id]="'spec-' + f.key"
+                        [name]="'spec-' + f.key"
+                        [placeholder]="f.placeholder"
+                        [(ngModel)]="specs[f.key]"
+                      />
+                    </div>
+                  }
+                </div>
               </div>
               <div class="row-gap">
                 <label>Sizes</label>
@@ -2051,6 +2080,11 @@ const DEFAULT_BRAND_NAMES = [
     }
     .tones-block { margin: 0 0 12px; }
     .tones-hint { font-weight: 500; font-size: 0.72rem; color: #7a7f74; margin-left: 6px; }
+    .specs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin-top: 8px; }
+    .specs-grid .wide { grid-column: 1 / -1; }
+    .specs-grid label { font-size: 0.64rem; }
+    @media (max-width: 900px) { .specs-grid { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 560px) { .specs-grid { grid-template-columns: 1fr; } }
     .tone-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .tone-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 3px; border: 1px solid #d8d4cb; border-radius: 12px; background: #fff; }
     .tone-chip .hex-picker-btn { width: 32px; height: 32px; padding: 3px; border-radius: 9px; }
@@ -2298,6 +2332,9 @@ export class AdminProductEditorComponent implements OnChanges {
   extraAttrs: ExtraAttr[] = [];
   /** Per-service add-on unit prices keyed as `kind:Label` (e.g. decoration:DTG Printing). */
   serviceAddOns: Record<string, number> = {};
+  /** Written specifications (fabric, composition, care…), saved in the product_specs attribute. */
+  specs: ProductSpecs = emptySpecs();
+  readonly specFields = SPEC_FIELDS;
   defaultAngles: AngleSlot[] = DEFAULT_ANGLES.map((label) => ({
     label,
     angle: label.toLowerCase(),
@@ -3142,6 +3179,7 @@ export class AdminProductEditorComponent implements OnChanges {
         options: PRIVATE_LABEL_OPTIONS,
       },
       { code: 'service_addons', name: 'Service Add-ons', valueType: 'text' },
+      { code: PRODUCT_SPECS_CODE, name: 'Product Specifications', valueType: 'text' },
     ];
     const missing = needed.filter((n) => !defs.some((d) => d.code === n.code));
     const placement = defs.find((d) => d.code === 'placement');
@@ -4080,6 +4118,8 @@ export class AdminProductEditorComponent implements OnChanges {
         badge: this.form.badge.trim() || undefined,
         ecoTag: this.form.ecoTag.trim() || undefined,
         shortDescription: this.form.shortDescription.trim() || undefined,
+        // Always sent so the description can also be cleared.
+        description: this.form.description.trim(),
         basePrice:
           this.form.basePrice !== '' && this.form.basePrice != null
             ? Number(this.form.basePrice)
@@ -4248,6 +4288,7 @@ export class AdminProductEditorComponent implements OnChanges {
       badge: '',
       ecoTag: '',
       shortDescription: '',
+      description: '',
       basePrice: '' as string | number,
       isActive: true,
       isFeatured: false,
@@ -4262,6 +4303,7 @@ export class AdminProductEditorComponent implements OnChanges {
 
   private resetNew() {
     this.serviceAddOns = {};
+    this.specs = emptySpecs();
     this.customFilterValues = {};
     this.productExtras = {};
     this.form = { ...this.emptyForm(), categoryId: this.categoryId || '' };
@@ -4353,6 +4395,7 @@ export class AdminProductEditorComponent implements OnChanges {
       shortDescription: this.isPackedMerch(p.shortDescription || '')
         ? ''
         : p.shortDescription || '',
+      description: p.description || '',
       basePrice: p.basePrice ?? '',
       isActive: p.isActive !== false,
       isFeatured: !!p.isFeatured,
@@ -4370,6 +4413,7 @@ export class AdminProductEditorComponent implements OnChanges {
         : merch.privateLabel,
     };
     this.serviceAddOns = { ...fromAttrs.serviceAddOns, ...merch.serviceAddOns };
+    this.specs = specsOf(p);
     this.customFilterValues = { ...fromAttrs.customFilters };
     this.productExtras = {};
     this.extraAttrs = merch.extra;
@@ -4783,6 +4827,12 @@ export class AdminProductEditorComponent implements OnChanges {
     const addOnDef = defs.find((d) => d.code === 'service_addons');
     if (addOnDef && addOnsJson) {
       inputs.push({ attributeDefinitionId: addOnDef.id, valueText: addOnsJson });
+    }
+
+    const specsJson = serializeSpecs(this.specs);
+    const specsDef = defs.find((d) => d.code === PRODUCT_SPECS_CODE);
+    if (specsDef && specsJson) {
+      inputs.push({ attributeDefinitionId: specsDef.id, valueText: specsJson });
     }
     return inputs;
   }
