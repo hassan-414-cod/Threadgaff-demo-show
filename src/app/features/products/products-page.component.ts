@@ -8,7 +8,7 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subscription } from 'rxjs';
+import { Subscription, catchError, forkJoin, map, of } from 'rxjs';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AttributeDefinition, CatalogService } from '../../core/services/catalog.service';
 import { AttributeImagesService } from '../../core/services/attribute-images.service';
@@ -286,15 +286,15 @@ interface Shot {
                   }
                 </div>
               }
-              @if (canExpand(t.product.id)) {
+              <!-- Customers can open a product shown as one tile (the admin's choice) but not fold an open one back. -->
+              @if (canExpand(t.product.id) && !isExpanded(t.product.id)) {
                 <button
                   type="button"
                   class="show-all"
-                  [class.is-open]="isExpanded(t.product.id)"
-                  [attr.aria-expanded]="isExpanded(t.product.id)"
-                  [attr.aria-label]="(isExpanded(t.product.id) ? 'Collapse ' : 'Show all variants of ') + t.product.name"
+                  aria-expanded="false"
+                  [attr.aria-label]="'Show all variants of ' + t.product.name"
                   (click)="toggleExpanded(t.product.id)"
-                >{{ isExpanded(t.product.id) ? 'Collapse' : 'Show all' }}</button>
+                >Show all</button>
               }
 
               @if (t.first && pillsOf(t.product).length) {
@@ -771,8 +771,10 @@ export class ProductsPageComponent implements OnInit {
     cols.forEach((c) => walk(c, c));
     const groups = new Map<string, Product[]>();
     const rest: Product[] = [];
+    // In a catalogue tab every product is that catalogue's (some carry it as an extra catalogue only).
+    const picked = cols.find((c) => c.slug === this.selectedSlug());
     for (const p of this.filtered()) {
-      const root = owner.get(p.categoryId || p.category?.id || '');
+      const root = picked ?? owner.get(p.categoryId || p.category?.id || '');
       if (!root) {
         rest.push(p);
         continue;
@@ -1039,12 +1041,33 @@ export class ProductsPageComponent implements OnInit {
     this.loadProducts(slug);
   }
 
+  /** A catalogue and every sub-catalogue under it. */
+  private subtreeIds(c: Category): string[] {
+    return [c.id, ...(c.children || []).flatMap((k) => this.subtreeIds(k))];
+  }
+
   private loadProducts(slug: string | null) {
     const cat = slug ? this.collections().find((c) => c.slug === slug) : null;
     this.loading.set(true);
     this.listSub?.unsubscribe();
-    this.listSub = this.catalog
-      .getProducts({ limit: 100, isActive: true, categoryId: cat?.id, includeDescendants: true })
+    const inCat$ = this.catalog.getProducts({ limit: 100, isActive: true, categoryId: cat?.id, includeDescendants: true });
+    // The server filters on the main catalogue only: a catalogue tab also shows the products that
+    // carry it (or one of its sub-catalogues) as an extra catalogue.
+    const all$ = cat
+      ? this.catalog.getProducts({ limit: 100, isActive: true }).pipe(catchError(() => of(null)))
+      : of(null);
+    this.listSub = forkJoin([inCat$, all$])
+      .pipe(
+        map(([res, all]) => {
+          if (!cat || !all) return res;
+          const ids = new Set(this.subtreeIds(cat));
+          const have = new Set((res.items || []).map((p) => p.id));
+          const extra = (all.items || []).filter(
+            (p) => !have.has(p.id) && (p.extraCategoryIds || []).some((id) => ids.has(id)),
+          );
+          return { ...res, items: [...(res.items || []), ...extra] };
+        }),
+      )
       .subscribe({
         next: (res) => {
           const live = (res.items || []).filter((p) => p.isActive !== false);
