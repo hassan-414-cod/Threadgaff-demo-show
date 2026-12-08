@@ -63,6 +63,7 @@ export const GUIDE_QUICK_MAP: { want: string; where: string; topic: string }[] =
   { want: 'Put a product in two catalogues', where: 'Product editor › Product categories panel', topic: 'categories' },
   { want: 'Add a neckline, GSM or decoration option', where: 'Products › Attributes', topic: 'attributes' },
   { want: 'Show or hide prices on the website', where: 'Products › Pricing', topic: 'pricing-website' },
+  { want: 'Convert dollars to pounds (or back)', where: 'Products › Pricing › Currency exchange', topic: 'pricing-currency' },
   { want: 'Answer a customer’s quote request', where: 'Sales › Inquiries', topic: 'inquiries' },
   { want: 'Make a quotation, invoice or order', where: 'Sales › Quotations / Invoices / Orders', topic: 'sales-chain' },
 ];
@@ -333,7 +334,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     chapter: 'Prices & specifications',
     title: 'The pricing calculator',
     summary:
-      'Pricing holds each product’s cost build-up and list prices by quantity (from the pricing workbook), plus shared settings such as freight and currency.',
+      'Pricing holds each product’s cost build-up and list prices by quantity (from the pricing workbook), plus shared settings such as freight and currency, and a USD ⇄ GBP converter.',
     steps: [
       'Click Products › Pricing.',
       'Click “Edit” on a product to change its costs and quantity tiers (MOQ is the first tier).',
@@ -357,6 +358,29 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'Untick “On site” for any product whose price should stay hidden; it shows “Quote on request”.',
     ],
     keywords: ['show price', 'hide price', 'vat', 'tax', 'quote on request', 'on site', 'public price'],
+    open: { view: 'pricing', label: 'Open Pricing' },
+  },
+  {
+    id: 'pricing-currency',
+    chapter: 'Prices & specifications',
+    title: 'Currency exchange (USD ⇄ GBP)',
+    summary:
+      'Convert any amount between US dollars and pounds sterling, and see the pound value of every price in the Pricing table. The website keeps showing prices in USD.',
+    steps: [
+      'Click Products › Pricing and find the “Currency exchange (USD ⇄ GBP)” card.',
+      'Press “Get today’s rate” to fill in today’s official rate (European Central Bank), or type the rate yourself in “1 USD = GBP”. The reverse rate (1 GBP = … USD) shows underneath.',
+      'Press “Save rate” to keep it. Until you save, the card says “Unsaved changes”.',
+      'To convert: type an amount, choose “$ USD → £ GBP” or “£ GBP → $ USD”, and read the result on the right.',
+      'Press ⇄ to swap the direction; the result becomes the new amount, so you can convert back.',
+      'In the Products table below, the grey “≈ £” amounts are each price converted at the saved rate.',
+    ],
+    tips: [
+      'Rates change every day: press “Get today’s rate” and Save before you quote a customer in pounds.',
+      'The rate only converts for you to read. It does not change the costs, the list prices or what customers see.',
+      '“Reset to Excel values” keeps your exchange rate, because the rate is not part of the workbook.',
+      'If “Get today’s rate” fails (no internet or the rate service is down), type the rate in by hand.',
+    ],
+    keywords: ['currency', 'exchange', 'exchange rate', 'convert', 'converter', 'usd', 'gbp', 'dollar', 'pound', 'sterling', 'fx', 'rate'],
     open: { view: 'pricing', label: 'Open Pricing' },
   },
   {
@@ -493,6 +517,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'MOQ: minimum order quantity, the smallest number of pieces per order.',
       'GSM: grams per square metre, the fabric weight (180 GSM is standard, 220+ is heavy).',
       'VAT: value added tax, added on top of the price when switched on.',
+      'Exchange rate: how many pounds (GBP) one US dollar (USD) buys; set it in Pricing › Currency exchange.',
       'Catalogue / category: a group of products, shown as a tab in the shop.',
       'Attribute: a list of options (for example Style or GSM) that products tick and customers choose.',
       'Variant / colour: one colour of a product, with its own pictures.',
