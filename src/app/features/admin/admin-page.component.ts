@@ -17,6 +17,8 @@ import { AdminHomeComponent, HomeSection } from './admin-home.component';
 import { AdminAttributesComponent } from './admin-attributes.component';
 import { AdminPricingComponent } from './admin-pricing.component';
 import { AdminSpecsImportComponent } from './admin-specs-import.component';
+import { AdminGuideComponent } from './admin-guide.component';
+import { GuideTarget } from './admin-guide.data';
 import { SwatchToggleComponent } from '../../shared/swatch-toggle.component';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
 
@@ -34,7 +36,8 @@ type AdminView =
   | 'invoices'
   | 'settings'
   | 'pricing'
-  | 'specs';
+  | 'specs'
+  | 'guide';
 type CatalogMode = 'collections' | 'extras';
 type ProductNav = 'all' | 'add' | 'brands' | 'categories' | 'attributes' | 'pricing' | 'specs';
 
@@ -68,6 +71,7 @@ interface CategoryTreeListRow {
     AdminAttributesComponent,
     AdminPricingComponent,
     AdminSpecsImportComponent,
+    AdminGuideComponent,
     SwatchToggleComponent,
   ],
   template: `
@@ -92,6 +96,15 @@ interface CategoryTreeListRow {
           (click)="setView('overview')"
         >
           Overview
+        </button>
+        <button
+          type="button"
+          class="nav-btn nav-guide"
+          [class.active]="view() === 'guide' && !editor()"
+          (click)="setView('guide')"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M8 7h8M8 11h6"/></svg>
+          Admin guide
         </button>
 
         <div class="nav-group" [class.open]="productsNavOpen()">
@@ -930,6 +943,10 @@ interface CategoryTreeListRow {
           <tg-admin-specs-import [products]="products()" (done)="loadCatalog()" />
         }
 
+        @if (view() === 'guide') {
+          <tg-admin-guide (go)="openFromGuide($event)" />
+        }
+
         @if (view() === 'enquiries') {
           <tg-admin-sales-desk section="enquiries" />
         }
@@ -1241,6 +1258,14 @@ interface CategoryTreeListRow {
     .nav-btn:hover {
       background: #2d322c;
       color: #fff;
+    }
+
+    .nav-btn.nav-guide {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 4px 0 6px;
+      border: 1px solid #4a5046;
     }
 
     .nav-btn.storefront {
@@ -2249,6 +2274,27 @@ export class AdminPageComponent implements OnInit {
       v === 'pricing' ||
       v === 'specs'
     );
+  }
+
+  /** "Open this screen" in the Admin guide. */
+  openFromGuide(t: GuideTarget) {
+    if (t.view === 'home') {
+      this.openHome(t.tab ?? 'catalogues');
+      return;
+    }
+    const product: Partial<Record<GuideTarget['view'], ProductNav>> = {
+      products: 'all',
+      add: 'add',
+      brands: 'brands',
+      categories: 'categories',
+      attributes: 'attributes',
+      pricing: 'pricing',
+      specs: 'specs',
+    };
+    const nav = product[t.view];
+    if (nav) this.goProducts(nav);
+    else this.setView(t.view as AdminView);
+    window.scrollTo({ top: 0 });
   }
 
   /** From the product editor's "Edit filters" button: the filters live on the Home page. */
@@ -3360,6 +3406,7 @@ export class AdminPageComponent implements OnInit {
       'settings',
       'pricing',
       'specs',
+      'guide',
     ];
     // Older links: the Filters and Site Outlook pages are tabs of the Home page now.
     const legacy: Record<string, HomeSection> = { filters: 'filters', outlook: 'texts' };

@@ -20,7 +20,7 @@ import { SwatchPlace, SwatchVisibilityService } from '../core/services/swatch-vi
         Custom Designer
       </label>
       @if (colours() >= 2) {
-        <label class="open-all" [attr.title]="'On the products page this product starts opened: every one of its colour variants is its own tile from the start (a visitor can still press Collapse). Untick it and the product starts as one tile with a Show all button.'">
+        <label class="open-all" [attr.title]="'On the products page this product starts opened: every one of its colour variants is its own tile from the start. Untick it and the product starts as one tile with a Show all button. Customers can open a product but not fold it back.'">
           <input type="checkbox" [checked]="vis.showAllByDefault(productId())" [disabled]="busy()" (change)="flipOpen($event)" />
           Show all variants
         </label>
