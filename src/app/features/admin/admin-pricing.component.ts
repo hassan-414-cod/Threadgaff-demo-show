@@ -96,11 +96,62 @@ interface Row {
         </p>
       </section>
 
+      <section class="pc-card fx-card">
+        <div class="pc-h">
+          <div>
+            <h2>Currency exchange (USD ⇄ GBP)</h2>
+            <p>
+              Convert any amount between US dollars and pounds sterling. The rate is saved with the shared settings and
+              shows the {{ otherCode() }} value next to every price in the table below. Website prices are not changed.
+            </p>
+          </div>
+          <div class="row">
+            @if (dirty()) { <span class="unsaved">Unsaved changes</span> }
+            <button type="button" class="btn btn-ghost" (click)="fetchRate()" [disabled]="fxBusy()">
+              {{ fxBusy() ? 'Getting rate…' : "Get today's rate" }}
+            </button>
+            <button type="button" class="btn btn-main" (click)="saveInputs()" [disabled]="!dirty() || busy()">
+              {{ busy() ? 'Saving…' : 'Save rate' }}
+            </button>
+          </div>
+        </div>
+        <div class="grid g4 fx-grid">
+          <div>
+            <label for="fx-rate">1 USD = GBP</label>
+            <input id="fx-rate" type="number" step="0.0001" min="0" [ngModel]="form.gbpPerUsd" (ngModelChange)="setRate($event)" name="gbpPerUsd" />
+            <p class="hint">1 GBP = {{ usdPerGbp() ? usdPerGbp().toFixed(4) : '—' }} USD{{ fxNote() ? ' · ' + fxNote() : '' }}</p>
+          </div>
+          <div>
+            <label for="fx-amount">Amount</label>
+            <input id="fx-amount" type="number" step="0.01" min="0" [ngModel]="fxAmount()" (ngModelChange)="fxAmount.set(+$event || 0)" name="fxAmount" />
+          </div>
+          <div>
+            <label for="fx-dir">Convert</label>
+            <div class="fx-dir">
+              <select id="fx-dir" [ngModel]="fxFrom()" (ngModelChange)="fxFrom.set($event)" name="fxFrom">
+                <option value="USD">$ USD → £ GBP</option>
+                <option value="GBP">£ GBP → $ USD</option>
+              </select>
+              <button type="button" class="btn btn-ghost swap" (click)="swapFx()" title="Swap direction" aria-label="Swap direction">⇄</button>
+            </div>
+          </div>
+          <div>
+            <span class="lbl">Result</span>
+            <div class="fx-out" aria-live="polite">
+              {{ fmt(fxAmount(), fxFrom()) }} = <b>{{ fmt(fxResult(), fxFrom() === 'USD' ? 'GBP' : 'USD') }}</b>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="pc-card">
         <div class="pc-h">
           <div>
             <h2>Products</h2>
-            <p>{{ withCalc() }} of {{ rows().length }} products have a calculator. List prices are ex VAT, per piece or set, for the active costing.</p>
+            <p>
+              {{ withCalc() }} of {{ rows().length }} products have a calculator. List prices are ex VAT, per piece or set, for the active costing.
+              @if (fxOn()) { Grey "≈" amounts are in {{ otherCode() }} at the exchange rate above. }
+            </p>
           </div>
           <div class="row">
             <button type="button" class="btn btn-main" (click)="importSheet()" [disabled]="busy() || !importable().length">
@@ -131,10 +182,10 @@ interface Row {
                     <td class="num">{{ r.results.length ? r.results[0].qty : '—' }}</td>
                     <td>
                       @for (t of r.results; track t.qty) {
-                        <span class="tierp">&#64;{{ t.qty }} <b>{{ money(t.listEx) }}</b></span>
+                        <span class="tierp">&#64;{{ t.qty }} <b>{{ money(t.listEx) }}</b>@if (fxOn()) { <span class="fxv">≈ {{ other(t.listEx) }}</span> }</span>
                       }
                     </td>
-                    <td class="num">{{ r.results[0] ? money(r.results[0].listIncl) : '—' }}</td>
+                    <td class="num">{{ r.results[0] ? money(r.results[0].listIncl) : '—' }}@if (fxOn() && r.results[0]) { <div class="fxv">≈ {{ other(r.results[0].listIncl) }}</div> }</td>
                     <td class="num muted">{{ r.results[0] ? money(r.results[0].landed) : '—' }}</td>
                   } @else {
                     <td colspan="5" class="muted">No calculator yet{{ r.inSheet ? ' (in the Excel sheet)' : '' }}</td>
@@ -213,7 +264,7 @@ interface Row {
               <option value="GBP">GBP (£)</option>
               <option value="EUR">EUR</option>
             </select>
-            <p class="hint">Label only; amounts are not converted.</p>
+            <p class="hint">Label only; amounts are not converted. Use Currency exchange above to see the other currency.</p>
           </div>
           @for (t of textFields; track t.key) {
             <div>
@@ -248,6 +299,16 @@ interface Row {
       .switch small { display: block; color: #6b6f63; font-size: 0.76rem; margin-top: 2px; }
       .onsite { display: inline-flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; font-size: 0.8rem; font-weight: 600; margin: 0; cursor: pointer; }
       .onsite input { accent-color: #3d4b37; }
+      .fxv { color: #8a8e83; font-size: 0.74rem; font-weight: 400; margin-left: 4px; }
+      td .fxv { margin-left: 0; }
+      .fx-grid { align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1.2fr); }
+      @media (max-width: 760px) { .fx-grid { grid-template-columns: 1fr 1fr; } }
+      .fx-dir { display: flex; gap: 6px; }
+      .fx-dir select { flex: 1; min-width: 0; }
+      .swap { padding: 0 12px; font-size: 1rem; }
+      .lbl { display: block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #6b6f63; margin-bottom: 6px; }
+      .fx-out { font-size: 1.05rem; padding: 9px 0; }
+      .fx-out b { font-size: 1.25rem; color: #2f3a2b; }
     `,
   ],
 })
@@ -358,6 +419,32 @@ export class AdminPricingComponent implements OnInit {
   readonly shownCount = computed(() => (this.pub().show ? this.pub().items.length : 0));
   readonly importable = computed(() => this.rows().filter((r) => r.inSheet));
 
+  /** Currency converter (USD ⇄ GBP). The rate lives in the shared settings (form.gbpPerUsd). */
+  readonly fxAmount = signal(100);
+  readonly fxFrom = signal<'USD' | 'GBP'>('USD');
+  readonly fxBusy = signal(false);
+  readonly fxNote = signal('');
+  private readonly rate = computed(() => {
+    this.rev();
+    const r = Number(this.form.gbpPerUsd);
+    return Number.isFinite(r) && r > 0 ? r : 0;
+  });
+  readonly usdPerGbp = computed(() => (this.rate() ? 1 / this.rate() : 0));
+  readonly fxResult = computed(() => {
+    const r = this.rate();
+    if (!r) return 0;
+    return this.fxFrom() === 'USD' ? this.fxAmount() * r : this.fxAmount() / r;
+  });
+  /** The currency the table's "≈" amounts are shown in (the other one of USD / GBP). */
+  readonly otherCode = computed(() => {
+    this.rev();
+    return this.form.currency === 'GBP' ? 'USD' : 'GBP';
+  });
+  readonly fxOn = computed(() => {
+    this.rev();
+    return !!this.rate() && (this.form.currency === 'USD' || this.form.currency === 'GBP');
+  });
+
   async ngOnInit() {
     try {
       this.site.current().then((s) => this.pub.set(s.publicPrices)).catch(() => undefined);
@@ -391,13 +478,76 @@ export class AdminPricingComponent implements OnInit {
     this.rev.update((x) => x + 1);
   }
 
+  setRate(v: unknown) {
+    const n = Number(v);
+    this.form.gbpPerUsd = Number.isFinite(n) && n > 0 ? n : 0;
+    this.fxNote.set('');
+    this.rev.update((x) => x + 1);
+  }
+
+  swapFx() {
+    const result = Math.round(this.fxResult() * 100) / 100;
+    this.fxFrom.set(this.fxFrom() === 'USD' ? 'GBP' : 'USD');
+    if (result > 0) this.fxAmount.set(result);
+  }
+
+  /**
+   * Fills in today's reference rate: the European Central Bank rate via the free Frankfurter
+   * service, else the free ExchangeRate-API feed. Nothing is saved until the admin presses Save.
+   */
+  async fetchRate() {
+    this.fxBusy.set(true);
+    try {
+      const sources: { url: string; read: (d: any) => { rate: number; date: string } }[] = [
+        { url: 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=GBP', read: (d) => ({ rate: Number(d?.rates?.GBP), date: `ECB rate of ${d?.date || 'today'}` }) },
+        { url: 'https://open.er-api.com/v6/latest/USD', read: (d) => ({ rate: Number(d?.rates?.GBP), date: `market rate of ${String(d?.time_last_update_utc || 'today').slice(5, 16)}` }) },
+      ];
+      let got: { rate: number; date: string } | null = null;
+      for (const s of sources) {
+        try {
+          const res = await fetch(s.url);
+          if (!res.ok) continue;
+          const v = s.read(await res.json());
+          if (Number.isFinite(v.rate) && v.rate > 0) {
+            got = v;
+            break;
+          }
+        } catch {
+          /* try the next source */
+        }
+      }
+      if (!got) throw new Error('no rate');
+      this.setRate(Math.round(got.rate * 10000) / 10000);
+      this.fxNote.set(`${got.date}, not saved yet`);
+      this.flash('Today\'s rate is filled in. Press Save rate to keep it.');
+    } catch {
+      this.flash('Could not get today\'s rate. Type it in by hand instead.', true);
+    } finally {
+      this.fxBusy.set(false);
+    }
+  }
+
+  /** Amount in the book's currency → the other currency, formatted. */
+  other(n: number): string {
+    const r = this.rate();
+    const v = this.form.currency === 'GBP' ? n / r : n * r;
+    return this.fmt(v, this.otherCode());
+  }
+
+  fmt(n: number, code: string): string {
+    const v = Number.isFinite(n) ? n : 0;
+    return (code === 'USD' ? '$' : code === 'GBP' ? '£' : code + ' ') +
+      v.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
   pctOf(f: number): number {
     return Math.round(f * 100000) / 1000;
   }
 
   resetToSheet() {
     if (!confirm('Put back the Excel sheet values in every shared setting? (Nothing is saved until you press Save settings.)')) return;
-    this.setForm(SHEET_INPUTS, false);
+    // The exchange rate is not part of the Excel sheet: keep the one in use.
+    this.setForm({ ...SHEET_INPUTS, gbpPerUsd: this.form.gbpPerUsd }, false);
   }
 
   discard() {

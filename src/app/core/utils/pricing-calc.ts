@@ -15,6 +15,8 @@
 /** Shared settings: the workbook's "UK Sea Inputs" tab. */
 export interface PricingInputs {
   currency: string;
+  /** Exchange rate for the admin's converter: how many GBP one USD buys. Prices are not converted by it. */
+  gbpPerUsd: number;
   /** Gross profit ÷ sales ex VAT, after the permitted discount (0.3 = 30%). */
   targetMargin: number;
   /** Largest discount a salesperson may give off the list price (0.1 = 10%). */
@@ -118,6 +120,7 @@ export interface TierResult {
 
 export const DEFAULT_PRICING_INPUTS: PricingInputs = {
   currency: 'USD',
+  gbpPerUsd: 0.77,
   targetMargin: 0.3,
   discountAllowance: 0.1,
   vatRate: 0.2,
