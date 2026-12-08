@@ -152,6 +152,7 @@ export class AdminSiteOutlookComponent implements OnInit {
       | 'hiddenSwatches'
       | 'colourTones'
       | 'openVariants'
+      | 'publicPrices'
     > = {
       bannerVisible: !!f.bannerVisible,
       bannerText: f.bannerText.trim(),

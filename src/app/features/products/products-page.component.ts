@@ -11,6 +11,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AttributeDefinition, CatalogService } from '../../core/services/catalog.service';
 import { AttributeImagesService } from '../../core/services/attribute-images.service';
+import { OrderJourneyComponent } from '../../shared/order-journey.component';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
 import { SwatchVisibilityService } from '../../core/services/swatch-visibility.service';
 import { ColourTonesService } from '../../core/services/colour-tones.service';
@@ -19,6 +20,7 @@ import { FadeInDirective } from '../../shared/fade-in.directive';
 import { Category, Product } from '../../core/models/catalog.models';
 import { genderMatchesFilter } from '../../core/utils/gender';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
+import { calculatorPricesInUse, cardPriceLabel, publicPriceOf } from '../../core/utils/public-prices';
 import {
   BUILTIN_FILTERS,
   customFilterDefinitions,
@@ -111,7 +113,7 @@ interface Shot {
 @Component({
   selector: 'tg-products-page',
   standalone: true,
-  imports: [RouterLink, FadeInDirective],
+  imports: [RouterLink, FadeInDirective, OrderJourneyComponent],
   template: `
     <div class="shop">
       <nav class="shop-tabs" aria-label="Catalogues">
@@ -181,6 +183,7 @@ interface Shot {
 
       <section class="shop-body">
         <h1 class="sr-only">Our product range</h1>
+        <tg-order-journey [stage]="1" />
         <div class="shop-toolbar">
           <span class="count" aria-live="polite">
             @if (busy()) {
@@ -724,9 +727,11 @@ export class ProductsPageComponent implements OnInit {
     // The filters are applied per colour variant (see tiles), so every product is kept here.
     switch (this.sort()) {
       case 'price-asc':
-        return list.sort((a, b) => Number(a.basePrice) - Number(b.basePrice));
-      case 'price-desc':
-        return list.sort((a, b) => Number(b.basePrice) - Number(a.basePrice));
+        return list.sort((a, b) => this.sortPrice(a) - this.sortPrice(b));
+      case 'price-desc': {
+        const v = (p: Product) => (Number.isFinite(this.sortPrice(p)) ? this.sortPrice(p) : -1);
+        return list.sort((a, b) => v(b) - v(a));
+      }
       case 'name':
         return list.sort((a, b) => a.name.localeCompare(b.name));
       default:
@@ -1205,7 +1210,19 @@ export class ProductsPageComponent implements OnInit {
   }
 
   priceLabel(p: Product, colorId?: string): string {
+    const pp = this.site.settings().publicPrices;
+    const item = publicPriceOf(pp, p.id);
+    if (item) return cardPriceLabel(item, pp.currency);
+    // Prices switched off by the admin: no older price is shown either.
+    if (calculatorPricesInUse(pp)) return 'Quote on request';
     return formatProductPrice(p, colorId || null, { from: true });
+  }
+
+  /** Price used for sorting: the published MOQ price, else the base price; no price sorts last. */
+  private sortPrice(p: Product): number {
+    const item = publicPriceOf(this.site.settings().publicPrices, p.id);
+    const n = item ? item.tiers[0].price : Number(p.basePrice);
+    return Number.isFinite(n) && n > 0 ? n : Number.POSITIVE_INFINITY;
   }
 
   /** Opens the Custom Designer on this variant (and colour). */

@@ -9,6 +9,8 @@ import {
   ProductPricing,
   parseBook,
 } from '../utils/pricing-calc';
+import { PublicPrices, buildPublicPrices } from '../utils/public-prices';
+import { SiteSettingsService } from './site-settings.service';
 
 /**
  * The pricing calculators (factory costs, shipping settings, margins).
@@ -20,6 +22,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class PricingService {
   private readonly catalog = inject(CatalogService);
+  private readonly site = inject(SiteSettingsService);
   readonly book = signal<PricingBook | null>(null);
   readonly loading = signal(false);
   private productId: string | null = null;
@@ -71,6 +74,25 @@ export class PricingService {
     return this.change((b) => ({ ...b, products: b.products.filter((p) => p.productId !== productId) }));
   }
 
+  /** What the website currently shows (switches + published prices). */
+  publicPrices(): PublicPrices {
+    return this.site.settings().publicPrices;
+  }
+
+  /**
+   * Changes the website switches (show prices, show VAT, products kept off the site) and
+   * publishes the selling prices worked out from the saved calculators.
+   */
+  async setPublic(patch: Partial<Pick<PublicPrices, 'show' | 'showVat' | 'hidden'>>): Promise<PublicPrices> {
+    const run = this.queue.then(async () => {
+      const book = await this.fetch();
+      this.book.set(book);
+      return this.publish(book, patch);
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   /** Read the latest from the server, apply the change, write it back; one change at a time. */
   private change(fn: (b: PricingBook) => PricingBook): Promise<PricingBook> {
     const run = this.queue.then(async () => {
@@ -78,10 +100,27 @@ export class PricingService {
       const next = { ...fn(latest), updatedAt: new Date().toISOString() };
       await this.persist(next);
       this.book.set(next);
+      // Keep the prices customers see in step with the calculators.
+      await this.publish(next);
       return next;
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /** Writes only the selling prices (never costs) into the public site settings. */
+  private async publish(
+    book: PricingBook,
+    patch: Partial<Pick<PublicPrices, 'show' | 'showVat' | 'hidden'>> = {},
+  ): Promise<PublicPrices> {
+    const current = (await this.site.current()).publicPrices;
+    const next = buildPublicPrices(book, {
+      show: patch.show ?? current.show,
+      showVat: patch.showVat ?? current.showVat,
+      hidden: patch.hidden ?? current.hidden,
+    });
+    await this.site.update({ publicPrices: next });
+    return next;
   }
 
   private async fetch(): Promise<PricingBook> {

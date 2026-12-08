@@ -14,6 +14,8 @@ import {
   customsTotal,
 } from '../../core/utils/pricing-calc';
 import { PRICING_UI_STYLES } from './pricing-ui.styles';
+import { SiteSettingsService } from '../../core/services/site-settings.service';
+import { DEFAULT_PUBLIC_PRICES, PublicPrices } from '../../core/utils/public-prices';
 
 type NumKey = { [K in keyof PricingInputs]: PricingInputs[K] extends number ? K : never }[keyof PricingInputs];
 type TextKey = { [K in keyof PricingInputs]: PricingInputs[K] extends string ? K : never }[keyof PricingInputs];
@@ -61,6 +63,39 @@ interface Row {
     @if (pricing.loading() && !loaded()) {
       <div class="empty">Loading…</div>
     } @else {
+      <section class="pc-card site-card">
+        <div class="pc-h">
+          <div>
+            <h2>Prices on the website</h2>
+            <p>
+              Customers only ever see the selling price (list price ex VAT) per quantity tier, the MOQ and VAT.
+              Costs and margins are never published. Saving any calculator updates the website prices at once.
+            </p>
+          </div>
+          <span class="state" [class.on]="pub().show">{{ pub().show ? 'Shown on the website' : 'Hidden from the website' }}</span>
+        </div>
+        <div class="switches">
+          <label class="switch">
+            <input type="checkbox" [checked]="pub().show" (change)="setShow($any($event.target).checked)" [disabled]="busy()" />
+            <span>
+              <b>Show prices on the website</b>
+              <small>Product cards show "price / piece · MOQ", and the Custom Designer shows the unit price and total as the customer picks quantities. Off: everything says "Quote on request".</small>
+            </span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" [checked]="pub().showVat" (change)="setShowVat($any($event.target).checked)" [disabled]="busy()" />
+            <span>
+              <b>Show VAT and total incl. VAT at checkout</b>
+              <small>Adds "VAT {{ pct(form.vatRate) }}%" and "Total incl. VAT" under the subtotal. Off: totals are shown ex VAT only.</small>
+            </span>
+          </label>
+        </div>
+        <p class="hint">
+          {{ shownCount() }} product(s) show a price. Untick "On site" in the table below to keep a product's price off the website.
+          @if (pub().updatedAt) { Last published {{ when(pub().updatedAt) }}. }
+        </p>
+      </section>
+
       <section class="pc-card">
         <div class="pc-h">
           <div>
@@ -83,6 +118,7 @@ interface Row {
                 <th>List ex VAT by quantity</th>
                 <th class="num">Incl VAT (MOQ)</th>
                 <th class="num">Landed (MOQ)</th>
+                <th>On site</th>
                 <th></th>
               </tr>
             </thead>
@@ -103,10 +139,20 @@ interface Row {
                   } @else {
                     <td colspan="5" class="muted">No calculator yet{{ r.inSheet ? ' (in the Excel sheet)' : '' }}</td>
                   }
+                  <td>
+                    @if (r.pricing) {
+                      <label class="onsite" [title]="pub().show ? '' : 'Prices are switched off for the whole website'">
+                        <input type="checkbox" [checked]="!pub().hidden.includes(r.product.id)" (change)="setOnSite(r.product.id, $any($event.target).checked)" [disabled]="busy()" />
+                        {{ !pub().hidden.includes(r.product.id) ? (pub().show ? 'Shown' : 'Ready') : 'Hidden' }}
+                      </label>
+                    } @else {
+                      <span class="muted">Quote only</span>
+                    }
+                  </td>
                   <td class="num"><button type="button" class="btn btn-ghost" (click)="edit.emit(r.product)">Edit</button></td>
                 </tr>
               } @empty {
-                <tr><td colspan="7" class="muted">No products loaded.</td></tr>
+                <tr><td colspan="8" class="muted">No products loaded.</td></tr>
               }
             </tbody>
           </table>
@@ -194,11 +240,20 @@ interface Row {
       .unsaved { font-size: 0.74rem; color: #6d5313; font-weight: 700; }
       .derived { margin-top: 10px; }
       .gap-top { margin-top: 14px; }
+      .state { font-size: 0.74rem; font-weight: 700; padding: 5px 10px; border-radius: 999px; background: #f1efe9; color: #6b6f63; }
+      .state.on { background: #e3eedd; color: #2f6b2f; }
+      .switches { display: grid; gap: 10px; }
+      .switch { display: flex; gap: 10px; align-items: flex-start; text-transform: none; letter-spacing: 0; font-size: 0.86rem; font-weight: 400; color: #1c1f1b; cursor: pointer; }
+      .switch input { margin-top: 3px; width: 16px; height: 16px; accent-color: #3d4b37; }
+      .switch small { display: block; color: #6b6f63; font-size: 0.76rem; margin-top: 2px; }
+      .onsite { display: inline-flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; font-size: 0.8rem; font-weight: 600; margin: 0; cursor: pointer; }
+      .onsite input { accent-color: #3d4b37; }
     `,
   ],
 })
 export class AdminPricingComponent implements OnInit {
   readonly pricing = inject(PricingService);
+  private readonly site = inject(SiteSettingsService);
 
   readonly products = input<Product[]>([]);
   readonly edit = output<Product>();
@@ -298,10 +353,14 @@ export class AdminPricingComponent implements OnInit {
       .sort((a, b) => Number(!!b.pricing) - Number(!!a.pricing) || a.product.name.localeCompare(b.product.name));
   });
   readonly withCalc = computed(() => this.rows().filter((r) => !!r.pricing).length);
+  /** What the website shows (switches + published prices). */
+  readonly pub = signal<PublicPrices>(DEFAULT_PUBLIC_PRICES);
+  readonly shownCount = computed(() => (this.pub().show ? this.pub().items.length : 0));
   readonly importable = computed(() => this.rows().filter((r) => r.inSheet));
 
   async ngOnInit() {
     try {
+      this.site.current().then((s) => this.pub.set(s.publicPrices)).catch(() => undefined);
       const book = await this.pricing.load();
       this.setForm(book.inputs, true);
       if (!book.updatedAt) {
@@ -351,7 +410,8 @@ export class AdminPricingComponent implements OnInit {
     try {
       const book = await this.pricing.saveInputs({ ...this.form });
       this.setForm(book.inputs, true);
-      this.flash('Shared settings saved. Every product now uses them.');
+      this.pub.set(this.site.settings().publicPrices);
+      this.flash('Shared settings saved. Every product now uses them, and the website prices were updated.');
     } catch {
       this.flash('Saving failed; try again.', true);
     } finally {
@@ -387,6 +447,7 @@ export class AdminPricingComponent implements OnInit {
     this.busy.set(true);
     try {
       await this.pricing.saveProducts(entries);
+      this.pub.set(this.site.settings().publicPrices);
       this.rev.update((n) => n + 1);
       const missing = SHEET_SLUGS.filter((s) => !this.products().some((p) => p.slug === s));
       this.flash(
@@ -398,6 +459,43 @@ export class AdminPricingComponent implements OnInit {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  async setShow(on: boolean) {
+    await this.publish({ show: on }, on ? 'Prices are now shown on the website.' : 'Prices are now hidden: the website says "Quote on request".');
+  }
+
+  async setShowVat(on: boolean) {
+    await this.publish({ showVat: on }, on ? 'Checkout now shows VAT and the total incl. VAT.' : 'Checkout now shows totals ex VAT only.');
+  }
+
+  async setOnSite(productId: string, on: boolean) {
+    const hidden = this.pub().hidden.filter((id) => id !== productId);
+    if (!on) hidden.push(productId);
+    const name = this.products().find((p) => p.id === productId)?.name || 'Product';
+    await this.publish({ hidden }, on ? `${name}: price shown on the website.` : `${name}: price kept off the website.`);
+  }
+
+  private async publish(patch: Partial<Pick<PublicPrices, 'show' | 'showVat' | 'hidden'>>, done: string) {
+    this.busy.set(true);
+    try {
+      this.pub.set(await this.pricing.setPublic(patch));
+      this.flash(done);
+    } catch {
+      this.flash('Could not update the website prices; try again.', true);
+      this.pub.set((await this.site.current().catch(() => null))?.publicPrices ?? this.pub());
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  pct(f: number): number {
+    return Math.round((Number(f) || 0) * 1000) / 10;
+  }
+
+  when(iso: string): string {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   }
 
   money(n: number): string {

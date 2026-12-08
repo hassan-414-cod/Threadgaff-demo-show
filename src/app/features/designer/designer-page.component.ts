@@ -14,7 +14,9 @@ import {
   priceLabel as formatProductPrice,
 } from '../../core/utils/price';
 import { AttributeTemplatesService } from '../../core/services/attribute-templates.service';
+import { OrderJourneyComponent } from '../../shared/order-journey.component';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
+import { calculatorPricesInUse, cardPriceLabel, formatMoney, moqOf, publicPriceOf, tierAt } from '../../core/utils/public-prices';
 import { SwatchVisibilityService } from '../../core/services/swatch-visibility.service';
 import { ColourTonesService } from '../../core/services/colour-tones.service';
 import { LEFT_CHEST, logoZoneFor } from './logo-zones';
@@ -68,7 +70,7 @@ const ZOOM_MAX = 250;
 @Component({
   selector: 'tg-designer-page',
   standalone: true,
-  imports: [RouterLink, FormsModule, NgTemplateOutlet, PlacementPictureComponent, LogoLayerComponent, MultiSelectComponent, FadeInDirective],
+  imports: [RouterLink, FormsModule, NgTemplateOutlet, PlacementPictureComponent, LogoLayerComponent, MultiSelectComponent, FadeInDirective, OrderJourneyComponent],
   template: `
     <div class="des-page" [class.is-picking]="!product()">
       @if (!product() && loadingProduct()) {
@@ -128,6 +130,7 @@ const ZOOM_MAX = 250;
             </p>
           </header>
 
+          <tg-order-journey [stage]="journeyStage()" />
           <nav class="stepper-card" aria-label="Design steps">
             <ol class="stepper">
               @for (st of steps; track st.n) {
@@ -541,7 +544,17 @@ const ZOOM_MAX = 250;
                   </label>
                 }
               </div>
-              <p class="hint">MOQ from 150 units. Current total: <strong>{{ totalQty() }}</strong></p>
+              <p class="hint">MOQ {{ moq() }} {{ unitName() }}s per colour. Current total: <strong>{{ totalQty() }}</strong></p>
+              @if (pubItem() && totalQty() > 0) {
+                <div class="price-live" [class.warn]="belowMoq()" role="status">
+                  @if (belowMoq()) {
+                    Add {{ moq() - totalQty() }} more to reach the minimum of {{ moq() }} per colour.
+                  } @else {
+                    {{ totalQty() }} × {{ money(configuredUnitPrice()) }} = <strong>{{ money(configuredTotal()) }}</strong> ex VAT
+                    @if (showVat()) { · <strong>{{ money(totalInclVat()) }}</strong> incl. VAT }
+                  }
+                </div>
+              }
                     </div>
                   }
                   @case (5) {
@@ -578,7 +591,7 @@ const ZOOM_MAX = 250;
                   <button type="button" class="nav-btn nav-back" (click)="prevStep()" [disabled]="currentStep() === 1">← Back</button>
                   <span class="nav-count">Step {{ currentStep() }} of {{ steps.length }}</span>
                   @if (isLastStep()) {
-                    <button type="button" class="nav-btn nav-next" (click)="checkout()">Get Production Quote →</button>
+                    <button type="button" class="nav-btn nav-next" (click)="checkout()">Request Final Quotation →</button>
                   } @else {
                     <button type="button" class="nav-btn nav-next" (click)="nextStep()">Next: {{ nextStepInfo().label }} →</button>
                   }
@@ -635,19 +648,28 @@ const ZOOM_MAX = 250;
                     <div><dt>Label material</dt><dd>{{ plMaterial() }}</dd></div>
                   }
                   <div><dt>Quantity</dt><dd>{{ totalQty() }} units</dd></div>
-                  <div><dt>MOQ</dt><dd>150 units</dd></div>
+                  <div><dt>MOQ</dt><dd>{{ moq() }} {{ unitName() }}s per colour</dd></div>
                   <div><dt>Est. Unit Price</dt><dd>{{ configuredUnitPriceLabel() }}</dd></div>
                   @if (addonTotal() > 0) {
-                    <div><dt>Service add-ons</dt><dd>+{{ formatGbp(addonTotal()) }} / unit</dd></div>
+                    <div><dt>Service add-ons</dt><dd>incl. +{{ money(addonTotal()) }} / {{ unitName() }}</dd></div>
+                  }
+                  @if (pubItem() && configuredTotal() > 0) {
+                    <div><dt>Subtotal (ex VAT)</dt><dd>{{ money(configuredTotal()) }}</dd></div>
+                    @if (showVat()) {
+                      <div><dt>VAT ({{ vatPct() }}%)</dt><dd>{{ money(vatAmount()) }}</dd></div>
+                    }
                   }
                 </dl>
+                @if (belowMoq()) {
+                  <p class="moq-warn">Below the minimum: {{ moq() }} {{ unitName() }}s per colour. Prices shown are for {{ moq() }}.</p>
+                }
                 <div class="summary-total">
-                  <span>Estimated Total</span>
+                  <span>{{ pubItem() ? (showVat() ? 'Total incl. VAT' : 'Total ex VAT') : 'Estimated Total' }}</span>
                   <strong>{{ configuredTotalLabel() }}</strong>
                 </div>
                 <div class="summary-lead">Lead Time · 15–25 Working Days</div>
                 <p class="summary-note">Final pricing, lead time and shipping costs will be confirmed by our team.</p>
-                <button type="button" class="cta" (click)="checkout()">Get Production Quote →</button>
+                <button type="button" class="cta" (click)="checkout()">Request Final Quotation →</button>
                 <div class="cta-row">
                   <button type="button" class="ghost" (click)="requestSample()">Request Sample</button>
                   <button type="button" class="ghost" (click)="saveDesign()">Save Design</button>
@@ -659,9 +681,13 @@ const ZOOM_MAX = 250;
               <div class="tier-card">
                 <div class="tier-title">Quantity Pricing</div>
                 @for (t of priceTiers(); track t.range) {
-                  <div class="tier-row"><span>{{ t.range }}</span><strong>{{ formatTier(t.price) }}</strong></div>
+                  <div class="tier-row" [class.on]="t.active"><span>{{ t.range }}</span><strong>{{ formatTier(t.price) }}</strong></div>
                 }
-                <p class="tier-note">Prices are indicative and may vary based on design complexity, fabric and decoration method.</p>
+                @if (pubItem()) {
+                  <p class="tier-note">Per {{ unitName() }}, ex VAT, delivered to the UK by sea. Quantities are per colour. Final price is confirmed with your quote.</p>
+                } @else {
+                  <p class="tier-note">Prices are indicative and may vary based on design complexity, fabric and decoration method.</p>
+                }
               </div>
             </aside>
           </div>
@@ -1010,6 +1036,10 @@ const ZOOM_MAX = 250;
     .tier-title { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
     .tier-row { display: flex; justify-content: space-between; font-size: 0.78rem; padding: 5px 0; border-bottom: 1px solid #efeae0; }
     .tier-note { margin: 8px 0 0; font-size: 0.68rem; color: var(--muted); }
+    .tier-row.on { font-weight: 700; background: #eef2ea; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; }
+    .price-live { margin-top: 10px; padding: 9px 12px; border-radius: 8px; background: #eef2ea; color: #2f3b2a; font-size: 0.82rem; }
+    .price-live.warn, .moq-warn { background: #fbf3df; color: #6d5313; }
+    .moq-warn { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 0.74rem; }
 
     .info-grid {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 22px;
@@ -1128,13 +1158,15 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
     { n: 1, label: 'Garment', title: 'Garment', sub: 'Sleeve, neckline, fabric and colour' },
     { n: 2, label: 'Branding', title: 'Branding', sub: 'Add your logo, decoration method and placement.' },
     { n: 3, label: 'Private Label', title: 'Private Label', sub: 'Upload your design file, choose a material and add notes.' },
-    { n: 4, label: 'Quantity', title: 'Quantity', sub: 'Set your size breakdown and review pricing.' },
-    { n: 5, label: 'Review', title: 'Review', sub: 'Confirm your design and request a quote.' },
+    { n: 4, label: 'Quantity & Price', title: 'Quantity & Estimated Price', sub: 'Set your size breakdown: the unit price, MOQ, VAT and total update as you type.' },
+    { n: 5, label: 'Review', title: 'Review & Request Quotation', sub: 'Check your design and estimated price, then request your final quotation.' },
   ];
   readonly currentStep = signal(1);
   readonly currentStepInfo = computed(() => this.steps[this.currentStep() - 1]);
   readonly nextStepInfo = computed(() => this.steps[Math.min(this.currentStep(), this.steps.length - 1)]);
   readonly isLastStep = computed(() => this.currentStep() === this.steps.length);
+  /** Where the customer is in the 5-stage order journey: customising (steps 1–3), pricing (4), requesting the quote (5). */
+  readonly journeyStage = computed(() => (this.currentStep() <= 3 ? 2 : this.currentStep() === 4 ? 3 : 4));
   readonly zoom = signal(100);
   readonly fabricValues = signal<string[]>([]);
   readonly gsmValues = signal<string[]>([]);
@@ -1391,36 +1423,84 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
     return Math.round(n * 100) / 100;
   });
 
+  /** Prices the admin published for this product (null when prices are off or it has none). */
+  readonly pubPrices = computed(() => this.site.settings().publicPrices);
+  readonly pubItem = computed(() => publicPriceOf(this.pubPrices(), this.product()?.id));
+  /** Smallest order per colour. */
+  readonly moq = computed(() => {
+    const item = this.pubItem();
+    return item ? moqOf(item) : 150;
+  });
+  readonly unitName = computed(() => this.pubItem()?.unit || 'unit');
+  readonly belowMoq = computed(() => {
+    const q = this.totalQty();
+    return !!this.pubItem() && q > 0 && q < this.moq();
+  });
+  /** The price tier the current quantity falls in. */
+  readonly currentTier = computed(() => {
+    const item = this.pubItem();
+    return item ? tierAt(item, this.totalQty()) : null;
+  });
+
   readonly configuredUnitPrice = computed(() => {
-    const base = effectiveUnitPrice(this.product(), this.selectedColorId());
+    const tier = this.currentTier();
+    if (!tier && calculatorPricesInUse(this.pubPrices())) return 0; // quote only: no older £ price
+    const base = tier ? tier.price : effectiveUnitPrice(this.product(), this.selectedColorId());
     const unit = base > 0 ? base + this.addonTotal() : this.addonTotal();
     return Math.round(unit * 100) / 100;
   });
 
+  /** Subtotal, excluding VAT. */
   readonly configuredTotal = computed(() => {
     const unit = this.configuredUnitPrice();
     const qty = this.totalQty();
     return unit > 0 && qty > 0 ? Math.round(unit * qty * 100) / 100 : 0;
   });
 
+  /** VAT is shown only with published prices and when the admin has it switched on. */
+  readonly showVat = computed(() => !!this.pubItem() && this.pubPrices().showVat && this.pubPrices().vatRate > 0);
+  readonly vatPct = computed(() => Math.round(this.pubPrices().vatRate * 1000) / 10);
+  readonly vatAmount = computed(() =>
+    this.showVat() ? Math.round(this.configuredTotal() * this.pubPrices().vatRate * 100) / 100 : 0,
+  );
+  readonly totalInclVat = computed(() => Math.round((this.configuredTotal() + this.vatAmount()) * 100) / 100);
+
   readonly priceTiers = computed(() => {
+    const item = this.pubItem();
+    if (item) {
+      const addon = this.addonTotal();
+      const current = this.currentTier();
+      return item.tiers.map((t, i) => {
+        const next = item.tiers[i + 1];
+        return {
+          range: next ? `${t.qty}–${next.qty - 1}` : `${t.qty}+`,
+          price: t.price + addon,
+          active: !!current && current.qty === t.qty && this.totalQty() >= t.qty,
+        };
+      });
+    }
     const unit = this.configuredUnitPrice();
     const base = unit > 0 ? unit : 0;
     if (base <= 0) {
       return [
-        { range: '150–299', price: 0 },
-        { range: '300–499', price: 0 },
-        { range: '500–999', price: 0 },
-        { range: '1000+', price: 0 },
+        { range: '150–299', price: 0, active: false },
+        { range: '300–499', price: 0, active: false },
+        { range: '500–999', price: 0, active: false },
+        { range: '1000+', price: 0, active: false },
       ];
     }
     return [
-      { range: '150–299', price: base * 1.12 },
-      { range: '300–499', price: base * 1.05 },
-      { range: '500–999', price: base },
-      { range: '1000+', price: base * 0.9 },
+      { range: '150–299', price: base * 1.12, active: false },
+      { range: '300–499', price: base * 1.05, active: false },
+      { range: '500–999', price: base, active: false },
+      { range: '1000+', price: base * 0.9, active: false },
     ];
   });
+
+  /** Money in the published currency, or £ for the older product prices. */
+  money(n: number): string {
+    return this.pubItem() ? formatMoney(n, this.pubPrices().currency) : formatGbp(n);
+  }
 
   /** The designer preview pictures: the angles uploaded for it (the card is only the fallback). */
   readonly outlookViews = computed((): OutlookView[] => {
@@ -2376,8 +2456,9 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
     }
 
     const qty = this.totalQty() || 50;
-    const unit = effectiveUnitPrice(p, this.selectedColorId());
-    const total = estimatedTotal(p, qty, this.selectedColorId());
+    const legacy = !calculatorPricesInUse(this.pubPrices());
+    const unit = legacy ? effectiveUnitPrice(p, this.selectedColorId()) : 0;
+    const total = legacy ? estimatedTotal(p, qty, this.selectedColorId()) : 0;
     this.router.navigate(['/quote'], {
       queryParams: {
         garment: p.name,
@@ -2415,6 +2496,10 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
             ? total.toFixed(2)
             : undefined,
         addons: this.addonTotal() > 0 ? this.addonTotal().toFixed(2) : undefined,
+        currency: this.pubItem() ? this.pubPrices().currency : undefined,
+        vatRate: this.showVat() ? String(this.vatPct()) : undefined,
+        vat: this.showVat() && this.vatAmount() > 0 ? this.vatAmount().toFixed(2) : undefined,
+        totalInc: this.showVat() && this.totalInclVat() > 0 ? this.totalInclVat().toFixed(2) : undefined,
         ...extra,
       },
     });
@@ -2614,10 +2699,14 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
   }
 
   formatTier(n: number): string {
-    return n > 0 ? formatGbp(n) : '—';
+    return n > 0 ? this.money(n) : '—';
   }
 
   pickPriceLabel(p: Product): string {
+    const pp = this.pubPrices();
+    const item = publicPriceOf(pp, p.id);
+    if (item) return cardPriceLabel(item, pp.currency);
+    if (calculatorPricesInUse(pp)) return 'Quote on request';
     return formatProductPrice(p, null, { from: true });
   }
 
@@ -2636,13 +2725,16 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
 
   configuredUnitPriceLabel(): string {
     const n = this.configuredUnitPrice();
-    if (n > 0) return formatGbp(n);
+    if (n > 0) return this.pubItem() ? `${this.money(n)} / ${this.unitName()}` : formatGbp(n);
+    const pp = this.pubPrices();
+    if (calculatorPricesInUse(pp)) return 'Quote on request';
     return formatProductPrice(this.product(), this.selectedColorId());
   }
 
   configuredTotalLabel(): string {
-    const total = this.configuredTotal();
-    return total > 0 ? formatGbp(total) : 'Quote on request';
+    const total = this.showVat() ? this.totalInclVat() : this.configuredTotal();
+    if (total > 0) return this.money(total);
+    return this.pubItem() ? 'Enter quantities' : 'Quote on request';
   }
 
   private applyProduct(p: Product, colorParam: string | null) {

@@ -3,6 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import { CatalogService, SITE_SETTINGS_SLUG } from './catalog.service';
 import { Product } from '../models/catalog.models';
 import { cleanTones } from '../utils/colour-tones';
+import { DEFAULT_PUBLIC_PRICES, PublicPrices, parsePublicPrices } from '../utils/public-prices';
 
 /** A big card on the home page. It opens the products page on one catalogue (a collection). */
 export interface HomeCatalogue {
@@ -95,6 +96,8 @@ export interface SiteSettings {
   colourTones: ColourTones[];
   /** Ids of the products whose colour variants all show on the products page from the start ("Show all" already pressed). */
   openVariants: string[];
+  /** Selling prices shown to customers (published from the pricing calculator; no costs). */
+  publicPrices: PublicPrices;
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
@@ -115,6 +118,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   hiddenSwatches: [],
   colourTones: [],
   openVariants: [],
+  publicPrices: DEFAULT_PUBLIC_PRICES,
 };
 
 const CACHE_KEY = 'tg_site_settings';
@@ -257,6 +261,7 @@ export class SiteSettingsService {
         hiddenSwatches: this.parseHiddenSwatches(raw.hiddenSwatches),
         colourTones: this.parseColourTones(raw.colourTones),
         openVariants: this.parseIds(raw.openVariants),
+        publicPrices: parsePublicPrices(raw.publicPrices),
         bannerVisible: pick('bannerVisible'),
         bannerText: pick('bannerText'),
         heroTagline: pick('heroTagline'),
@@ -402,7 +407,7 @@ export class SiteSettingsService {
   private fromCache(): SiteSettings {
     try {
       const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null') as Partial<SiteSettings> | null;
-      if (raw) return { ...DEFAULT_SITE_SETTINGS, ...raw };
+      if (raw) return { ...DEFAULT_SITE_SETTINGS, ...raw, publicPrices: parsePublicPrices(raw.publicPrices) };
     } catch {
       /* ignore */
     }

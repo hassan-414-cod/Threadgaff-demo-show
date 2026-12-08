@@ -6,7 +6,9 @@ import { CatalogService } from '../../core/services/catalog.service';
 import { DesignUploadStore } from '../../core/services/design-upload.store';
 import { PlacementPictureComponent } from '../../shared/placement-picture.component';
 import { formatGbp } from '../../core/utils/price';
+import { formatMoney } from '../../core/utils/public-prices';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
+import { OrderJourneyComponent } from '../../shared/order-journey.component';
 import {
   Attachment,
   AttachmentRole,
@@ -32,12 +34,25 @@ type SpecRow = { key: string; label: string; value: string };
 @Component({
   selector: 'tg-quote-page',
   standalone: true,
-  imports: [FormsModule, PlacementPictureComponent],
+  imports: [FormsModule, PlacementPictureComponent, OrderJourneyComponent],
   template: `
     <section class="section-tight">
+      <div class="wrap">
+        <tg-order-journey [stage]="sent() ? 5 : 4" />
+        @if (sent()) {
+          <div class="next-box" role="status">
+            <h3>What happens next</h3>
+            <ol>
+              <li><b>Final quotation.</b> We check your design, quantities and delivery, then email your confirmed price.</li>
+              <li><b>Approve your sample.</b> Once you accept the quotation, we make a sample and send photos or the sample itself for your approval.</li>
+              <li><b>Place your order.</b> After you approve the sample, you confirm the order and we start bulk production.</li>
+            </ol>
+          </div>
+        }
+      </div>
       <div class="wrap two-col">
         <div>
-          <h2>Start Your Range</h2>
+          <h2>Request Final Quotation</h2>
           <p class="intro">
             Send your specification through and we'll return pricing based on quantity, garment and
             finish. If you arrived from the Custom Designer, your configuration is already filled in
@@ -170,7 +185,7 @@ type SpecRow = { key: string; label: string; value: string };
             </div>
 
             <button class="btn btn-primary btn-block" type="submit" [disabled]="submitting()">
-              Send Enquiry
+              Request Final Quotation
             </button>
 
             @if (confirm()) {
@@ -189,6 +204,17 @@ type SpecRow = { key: string; label: string; value: string };
     .section-tight {
       padding: 56px 0;
     }
+
+    .next-box {
+      margin: 0 0 22px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: #eef2ea;
+      color: #2f3b2a;
+      font-size: 0.88rem;
+    }
+    .next-box h3 { margin: 0 0 6px; font-size: 1rem; }
+    .next-box ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 
     .wrap {
       max-width: 1180px;
@@ -415,6 +441,8 @@ export class QuotePageComponent {
   readonly attachments = signal<AttachmentItem[]>([]);
   private readonly site = inject(SiteSettingsService);
   readonly submitting = signal(false);
+  /** True once the enquiry has been received: the journey moves on to "Approve Sample & Place Order". */
+  readonly sent = signal(false);
   readonly confirm = signal('');
 
   name = '';
@@ -443,8 +471,10 @@ export class QuotePageComponent {
       ['plMaterial', 'Private label material'],
       ['plNotes', 'Private label notes'],
       ['qty', 'Quantity'],
-      ['unitPrice', 'Unit price'],
-      ['estTotal', 'Estimated total'],
+      ['unitPrice', 'Unit price (ex VAT)'],
+      ['estTotal', q.get('currency') ? 'Subtotal (ex VAT)' : 'Estimated total'],
+      ['vat', q.get('vatRate') ? `VAT (${q.get('vatRate')}%)` : 'VAT'],
+      ['totalInc', 'Total incl. VAT'],
       ['notes', 'Buyer notes'],
       ['sample', 'Sample request'],
     ];
@@ -456,9 +486,10 @@ export class QuotePageComponent {
       if (!raw) continue;
       let value = raw;
       if (key === 'qty') value = `${raw} units`;
-      if (key === 'unitPrice' || key === 'estTotal') {
+      if (key === 'unitPrice' || key === 'estTotal' || key === 'vat' || key === 'totalInc') {
         const n = Number(raw);
-        value = Number.isFinite(n) && n > 0 ? formatGbp(n) : raw;
+        const currency = q.get('currency');
+        value = Number.isFinite(n) && n > 0 ? (currency ? formatMoney(n, currency) : formatGbp(n)) : raw;
       }
       rows.push({ key, label, value });
       lines.push(`${label}: ${value}`);
@@ -716,7 +747,7 @@ export class QuotePageComponent {
     const msg = failure?.error?.message;
     this.confirm.set(
       failure?.status === 429
-        ? 'Too many requests just now. Please wait a minute and press Send Enquiry again.'
+        ? 'Too many requests just now. Please wait a minute and press Request Final Quotation again.'
         : Array.isArray(msg)
           ? msg.join(', ')
           : msg || 'Could not send enquiry. Check your connection and try again.',
@@ -728,7 +759,8 @@ export class QuotePageComponent {
     const mail = this.site.settings().contactEmail;
     const to = mail ? ' to ' + mail : '';
     const gone = all.filter((a) => !p.sent.some((s) => s.role === a.role && (s.from?.name ?? s.name) === a.name));
-    let text = `Enquiry ${ref} received. Our team will follow up shortly.`;
+    this.sent.set(true);
+    let text = `Enquiry ${ref} received. Our team will follow up shortly with your final quotation.`;
     if (p.sent.length) text += p.sent.length === 1 ? ' Your file is saved with it.' : ` Your ${p.sent.length} files are saved with it.`;
     if (p.reduced.length) {
       const many = p.reduced.length > 1;
