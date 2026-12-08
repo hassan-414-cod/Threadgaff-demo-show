@@ -102,7 +102,7 @@ export interface SiteSettings {
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   bannerVisible: true,
-  bannerText: 'Private Label Manufacturing • MOQ From 150 Units • Worldwide Shipping',
+  bannerText: 'Private Label Manufacturing • MOQ From 250 Units • Worldwide Shipping',
   heroTagline: 'Custom colours. Custom labels. Your brand.',
   shopHeading: 'Featured Collection',
   shopIntro: 'Browse our collections, then open a style to customise it in the designer.',
