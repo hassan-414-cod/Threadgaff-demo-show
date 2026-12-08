@@ -8,7 +8,6 @@ import { PlacementPictureComponent } from '../../shared/placement-picture.compon
 import { formatGbp } from '../../core/utils/price';
 import { formatMoney } from '../../core/utils/public-prices';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
-import { OrderJourneyComponent } from '../../shared/order-journey.component';
 import {
   Attachment,
   AttachmentRole,
@@ -34,12 +33,11 @@ type SpecRow = { key: string; label: string; value: string };
 @Component({
   selector: 'tg-quote-page',
   standalone: true,
-  imports: [FormsModule, PlacementPictureComponent, OrderJourneyComponent],
+  imports: [FormsModule, PlacementPictureComponent],
   template: `
     <section class="section-tight">
-      <div class="wrap">
-        <tg-order-journey [stage]="sent() ? 5 : 4" />
-        @if (sent()) {
+      @if (sent()) {
+        <div class="wrap">
           <div class="next-box" role="status">
             <h3>What happens next</h3>
             <ol>
@@ -48,8 +46,8 @@ type SpecRow = { key: string; label: string; value: string };
               <li><b>Place your order.</b> After you approve the sample, you confirm the order and we start bulk production.</li>
             </ol>
           </div>
-        }
-      </div>
+        </div>
+      }
       <div class="wrap two-col">
         <div>
           <h2>Request Final Quotation</h2>
@@ -441,7 +439,7 @@ export class QuotePageComponent {
   readonly attachments = signal<AttachmentItem[]>([]);
   private readonly site = inject(SiteSettingsService);
   readonly submitting = signal(false);
-  /** True once the enquiry has been received: the journey moves on to "Approve Sample & Place Order". */
+  /** True once the enquiry has been received: shows what happens next (quotation, sample, order). */
   readonly sent = signal(false);
   readonly confirm = signal('');
 

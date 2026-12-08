@@ -14,7 +14,6 @@ import {
   priceLabel as formatProductPrice,
 } from '../../core/utils/price';
 import { AttributeTemplatesService } from '../../core/services/attribute-templates.service';
-import { OrderJourneyComponent } from '../../shared/order-journey.component';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
 import { calculatorPricesInUse, cardPriceLabel, formatMoney, moqOf, publicPriceOf, tierAt } from '../../core/utils/public-prices';
 import { SwatchVisibilityService } from '../../core/services/swatch-visibility.service';
@@ -71,7 +70,7 @@ const ZOOM_MAX = 250;
 @Component({
   selector: 'tg-designer-page',
   standalone: true,
-  imports: [RouterLink, FormsModule, NgTemplateOutlet, PlacementPictureComponent, LogoLayerComponent, MultiSelectComponent, FadeInDirective, OrderJourneyComponent],
+  imports: [RouterLink, FormsModule, NgTemplateOutlet, PlacementPictureComponent, LogoLayerComponent, MultiSelectComponent, FadeInDirective],
   template: `
     <div class="des-page" [class.is-picking]="!product()">
       @if (!product() && loadingProduct()) {
@@ -146,7 +145,6 @@ const ZOOM_MAX = 250;
               }
             </details>
           }
-          <tg-order-journey [stage]="journeyStage()" />
           <nav class="stepper-card" aria-label="Design steps">
             <ol class="stepper">
               @for (st of steps; track st.n) {
@@ -1189,8 +1187,6 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
   readonly currentStepInfo = computed(() => this.steps[this.currentStep() - 1]);
   readonly nextStepInfo = computed(() => this.steps[Math.min(this.currentStep(), this.steps.length - 1)]);
   readonly isLastStep = computed(() => this.currentStep() === this.steps.length);
-  /** Where the customer is in the 5-stage order journey: customising (steps 1–3), pricing (4), requesting the quote (5). */
-  readonly journeyStage = computed(() => (this.currentStep() <= 3 ? 2 : this.currentStep() === 4 ? 3 : 4));
   readonly zoom = signal(100);
   readonly fabricValues = signal<string[]>([]);
   readonly gsmValues = signal<string[]>([]);
@@ -2862,7 +2858,17 @@ export class DesignerPageComponent implements OnInit, OnDestroy {
 
     const productStyles = this.stylesFromProduct(p);
     this.productStyleOpts.set(productStyles);
-    this.styleValues.set(productStyles.map((o) => o.value));
+    // Keep the one default style picked for the garment (crew / collar / pullover) when this product
+    // offers it, else start on the product's first style: never every style at once.
+    if (productStyles.length) {
+      const word = { hoodie: 'pull', polo: 'collar' }[this.garment() as string] ?? 'crew';
+      const has = (o: { value: string; label: string }) =>
+        o.value.toLowerCase().includes(word) || o.label.toLowerCase().includes(word);
+      const offered = new Set(productStyles.map((o) => o.value));
+      const kept = this.styleValues().filter((v) => offered.has(v));
+      const preferred = productStyles.find(has) ?? productStyles.find((o) => kept.includes(o.value)) ?? productStyles[0];
+      this.styleValues.set([preferred.value]);
+    }
 
     const materials = this.valuesFromProduct(p, 'material');
     this.productFabricOpts.set(materials);

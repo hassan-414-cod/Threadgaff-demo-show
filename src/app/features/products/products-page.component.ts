@@ -8,10 +8,10 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subscription } from 'rxjs';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AttributeDefinition, CatalogService } from '../../core/services/catalog.service';
 import { AttributeImagesService } from '../../core/services/attribute-images.service';
-import { OrderJourneyComponent } from '../../shared/order-journey.component';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
 import { SwatchVisibilityService } from '../../core/services/swatch-visibility.service';
 import { ColourTonesService } from '../../core/services/colour-tones.service';
@@ -21,6 +21,7 @@ import { Category, Product } from '../../core/models/catalog.models';
 import { genderMatchesFilter } from '../../core/utils/gender';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
 import { calculatorPricesInUse, cardPriceLabel, publicPriceOf } from '../../core/utils/public-prices';
+import { cardDescription } from '../../core/utils/description';
 import {
   BUILTIN_FILTERS,
   customFilterDefinitions,
@@ -113,7 +114,7 @@ interface Shot {
 @Component({
   selector: 'tg-products-page',
   standalone: true,
-  imports: [RouterLink, FadeInDirective, OrderJourneyComponent],
+  imports: [RouterLink, FadeInDirective],
   template: `
     <div class="shop">
       <nav class="shop-tabs" aria-label="Catalogues">
@@ -183,7 +184,6 @@ interface Shot {
 
       <section class="shop-body">
         <h1 class="sr-only">Our product range</h1>
-        <tg-order-journey [stage]="1" />
         <div class="shop-toolbar">
           <span class="count" aria-live="polite">
             @if (busy()) {
@@ -267,6 +267,9 @@ interface Shot {
               <h3 class="prod-name">
                 <a [routerLink]="['/designer']" [queryParams]="designerParams(t.product, v.colorId)">{{ t.product.name }}</a>
               </h3>
+              @if (descOf(t.product, v.colorId); as d) {
+                <p class="prod-desc" [attr.title]="d">{{ d }}</p>
+              }
               <div class="prod-price">{{ priceLabel(t.product, v.colorId) }}</div>
               @if (t.swatches.length > 1 && !swatchVis.hiddenOnShop(t.product.id) && !isExpanded(t.product.id)) {
                 <div class="swatches" role="group" aria-label="Colours">
@@ -529,6 +532,16 @@ interface Shot {
     .prod-name a { color: inherit; text-decoration: none; }
     .prod-name a:hover { text-decoration: underline; text-underline-offset: 3px; }
     .prod.flash .prod-name { background: color-mix(in srgb, var(--forest) 14%, transparent); }
+    .prod-desc {
+      margin: 4px 0 0;
+      font-size: 0.74rem;
+      line-height: 1.4;
+      color: var(--muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
     .prod-price { margin-top: 6px; font-size: 0.74rem; color: var(--muted); }
     .swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 100%; margin-top: 12px; }
     /* a small pill under the tile: opens every colour variant of the product as its own tile, and closes them again */
@@ -640,6 +653,7 @@ interface Shot {
     @media (max-width: 560px) {
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 10px; }
       .prod-name { font-size: 0.68rem; }
+      .prod-desc { font-size: 0.66rem; }
     }
     @media (prefers-reduced-motion: reduce) {
       .shop-filters, .lb { animation: none; }
@@ -688,6 +702,8 @@ export class ProductsPageComponent implements OnInit {
   /** The products whose full record (attributes) has been fetched. */
   private readonly detailed = new Map<string, Product>();
   private loadedSlug: string | null | undefined;
+  /** The product list request in flight: a newer catalogue click cancels it, so an older answer never lands last. */
+  private listSub?: Subscription;
   private wantedProduct: string | null = null;
   private hydrateTimer: ReturnType<typeof setTimeout> | null = null;
   private hydrating = false;
@@ -1003,6 +1019,7 @@ export class ProductsPageComponent implements OnInit {
       if (this.collections().length || this.error()) this.applySlug(params.get('collection'));
     });
     this.destroyRef.onDestroy(() => this.hydrateTimer && clearTimeout(this.hydrateTimer));
+    this.destroyRef.onDestroy(() => this.listSub?.unsubscribe());
   }
 
   selectCollection(cat: Category | null) {
@@ -1025,7 +1042,8 @@ export class ProductsPageComponent implements OnInit {
   private loadProducts(slug: string | null) {
     const cat = slug ? this.collections().find((c) => c.slug === slug) : null;
     this.loading.set(true);
-    this.catalog
+    this.listSub?.unsubscribe();
+    this.listSub = this.catalog
       .getProducts({ limit: 100, isActive: true, categoryId: cat?.id, includeDescendants: true })
       .subscribe({
         next: (res) => {
@@ -1155,15 +1173,17 @@ export class ProductsPageComponent implements OnInit {
     return v.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   }
 
+  /**
+   * True when a variant has one of the ticked values. Whole values only (after normalising case and
+   * punctuation): a part match would let "V-Neck" pick every "Neck" variant and the other way round.
+   */
   private matches(productLabels: string[], wanted: string[]): boolean {
     if (!productLabels.length) return false;
-    return wanted.some((sel) =>
-      productLabels.some((pl) => {
-        const a = this.normalize(pl);
-        const b = this.normalize(sel);
-        return !!a && !!b && (a === b || a.includes(b) || b.includes(a));
-      }),
-    );
+    const have = new Set(productLabels.map((pl) => this.normalize(pl)).filter(Boolean));
+    return wanted.some((sel) => {
+      const b = this.normalize(sel);
+      return !!b && have.has(b);
+    });
   }
 
   /** The values a variant has for one attribute (by code). */
@@ -1207,6 +1227,11 @@ export class ProductsPageComponent implements OnInit {
       if (!v || v.list.length < 2) return v;
       return { ...v, index: (v.index + dir + v.list.length) % v.list.length };
     });
+  }
+
+  /** The marketing line under a card: the colour's own text, else the short or full description. */
+  descOf(p: Product, colorId?: string | null): string {
+    return cardDescription(p, colorId);
   }
 
   priceLabel(p: Product, colorId?: string): string {
