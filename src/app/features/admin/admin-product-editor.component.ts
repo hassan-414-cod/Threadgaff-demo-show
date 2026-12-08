@@ -416,18 +416,31 @@ const DEFAULT_BRAND_NAMES = [
               </div>
               <div class="row-gap specs-block">
                 <label>Specifications</label>
-                <p class="field-hint">Fill what you know; empty fields are not shown to customers. Gender, fit, material, sleeve and GSM range are set with Filters below.</p>
+                <p class="field-hint">Fill what you know; empty fields are not shown to customers, and Spec status is never shown to them. Gender, fit, material, sleeve and GSM range are set with Filters below.</p>
                 <div class="specs-grid">
                   @for (f of specFields; track f.key) {
                     <div [class.wide]="f.wide">
                       <label [attr.for]="'spec-' + f.key">{{ f.label }}</label>
-                      <input
-                        type="text"
-                        [id]="'spec-' + f.key"
-                        [name]="'spec-' + f.key"
-                        [placeholder]="f.placeholder"
-                        [(ngModel)]="specs[f.key]"
-                      />
+                      @if (f.options) {
+                        <select [id]="'spec-' + f.key" [name]="'spec-' + f.key" [(ngModel)]="specs[f.key]">
+                          <option value="">{{ f.placeholder }}</option>
+                          @for (o of f.options; track o) {
+                            <option [value]="o">{{ o }}</option>
+                          }
+                          <!-- a value saved before that is not in the list stays selectable -->
+                          @if (specs[f.key] && !f.options.includes(specs[f.key])) {
+                            <option [value]="specs[f.key]">{{ specs[f.key] }}</option>
+                          }
+                        </select>
+                      } @else {
+                        <input
+                          type="text"
+                          [id]="'spec-' + f.key"
+                          [name]="'spec-' + f.key"
+                          [placeholder]="f.placeholder"
+                          [(ngModel)]="specs[f.key]"
+                        />
+                      }
                     </div>
                   }
                 </div>

@@ -25,12 +25,30 @@ export interface ProductSpecs {
   care: string;
   packaging: string;
   notes: string;
+  /** Price of one sample, as typed (e.g. £35.00). Shown to customers. */
+  samplePrice: string;
+  /** Draft / In review / Approved. Admin only: never shown on the website. */
+  specStatus: string;
 }
 
 export type SpecKey = keyof ProductSpecs;
 
+/** Spec Status choices (as in the Product Specs sheet). */
+export const SPEC_STATUSES = ['Draft', 'In review', 'Approved'];
+
+export interface SpecField {
+  key: SpecKey;
+  label: string;
+  placeholder: string;
+  wide?: boolean;
+  /** A dropdown with these choices instead of free text. */
+  options?: string[];
+  /** Admin only: kept with the product but never shown to customers. */
+  internal?: boolean;
+}
+
 /** The fields in the order the editor and the website show them. */
-export const SPEC_FIELDS: { key: SpecKey; label: string; placeholder: string; wide?: boolean }[] = [
+export const SPEC_FIELDS: SpecField[] = [
   { key: 'styleCode', label: 'Style code', placeholder: 'e.g. TG-HD-001' },
   { key: 'fabric', label: 'Fabric', placeholder: 'e.g. Fleece, single jersey, terry' },
   { key: 'composition', label: 'Fabric composition', placeholder: 'e.g. 80% cotton / 20% polyester' },
@@ -45,9 +63,11 @@ export const SPEC_FIELDS: { key: SpecKey; label: string; placeholder: string; wi
   { key: 'measurements', label: 'Key measurements (cm)', placeholder: 'e.g. Size M: chest 112, length 71' },
   { key: 'weightG', label: 'Weight per piece (g)', placeholder: 'e.g. 650' },
   { key: 'leadTime', label: 'Lead time (working days)', placeholder: 'e.g. 15–25' },
-  { key: 'care', label: 'Care instructions', placeholder: 'e.g. Machine wash 30°C inside out', wide: true },
+  { key: 'samplePrice', label: 'Sample price', placeholder: 'e.g. £35.00' },
+  { key: 'care', label: 'Care / washing instructions', placeholder: 'e.g. Machine wash 30°C inside out', wide: true },
   { key: 'packaging', label: 'Packaging', placeholder: 'e.g. Individually polybagged, folded', wide: true },
   { key: 'notes', label: 'Notes', placeholder: 'Anything else buyers should know', wide: true },
+  { key: 'specStatus', label: 'Spec status (admin only)', placeholder: 'Not set', options: SPEC_STATUSES, internal: true },
 ];
 
 export function emptySpecs(): ProductSpecs {
@@ -88,7 +108,7 @@ export function specsOf(p: Product | null | undefined): ProductSpecs {
   return parseSpecs(av?.valueText);
 }
 
-/** Filled fields with their labels, for display. */
+/** Filled fields with their labels, for customers (admin-only fields left out). */
 export function specRows(s: ProductSpecs): { label: string; value: string }[] {
-  return SPEC_FIELDS.filter((f) => (s[f.key] || '').trim()).map((f) => ({ label: f.label, value: s[f.key].trim() }));
+  return SPEC_FIELDS.filter((f) => !f.internal && (s[f.key] || '').trim()).map((f) => ({ label: f.label, value: s[f.key].trim() }));
 }
