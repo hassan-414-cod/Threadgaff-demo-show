@@ -24,6 +24,7 @@ import { firstValueFrom, forkJoin, from, of, timer, throwError, timeout } from '
 import { catchError, filter, map, switchMap, retry, tap } from 'rxjs/operators';
 import { UploadGate } from '../../core/utils/upload-gate';
 import { AuthService } from '../../core/services/auth.service';
+import { ProductCleanupService } from '../../core/services/product-cleanup.service';
 import { AdminPricingCalculatorComponent } from './admin-pricing-calculator.component';
 import {
   BUILTIN_FILTERS,
@@ -2208,6 +2209,7 @@ const DEFAULT_BRAND_NAMES = [
 export class AdminProductEditorComponent implements OnChanges {
   readonly catalog = inject(CatalogService);
   private readonly auth = inject(AuthService);
+  private readonly cleanup = inject(ProductCleanupService);
   private readonly host = inject(ElementRef<HTMLElement>);
 
   @Input() productId: string | null = null;
@@ -4276,6 +4278,8 @@ export class AdminProductEditorComponent implements OnChanges {
         next: () => {
           this.busy.set(false);
           this.deleteConfirmOpen.set(false);
+          // Its pricing and per-product settings go too (runs in the background, never fails the delete).
+          void this.cleanup.afterDelete(id);
           this.deleted.emit();
         },
         error: (err) => {

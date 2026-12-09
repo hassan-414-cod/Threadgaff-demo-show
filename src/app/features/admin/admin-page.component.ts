@@ -23,6 +23,7 @@ import { SwatchToggleComponent } from '../../shared/swatch-toggle.component';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
 import { SiteSettingsService } from '../../core/services/site-settings.service';
 import { PricingService } from '../../core/services/pricing.service';
+import { ProductCleanupService } from '../../core/services/product-cleanup.service';
 import {
   buildDuplicatePayload,
   copyProductSettings,
@@ -2126,6 +2127,7 @@ export class AdminPageComponent implements OnInit {
   readonly editor = signal<ProductEditorState | null>(null);
   private readonly site = inject(SiteSettingsService);
   private readonly pricing = inject(PricingService);
+  private readonly cleanup = inject(ProductCleanupService);
   /** Duplicate dialog: the product being copied and the admin's choices. */
   readonly dupTarget = signal<Product | null>(null);
   readonly dupMode = signal<'same' | 'new'>('same');
@@ -2699,6 +2701,7 @@ export class AdminPageComponent implements OnInit {
           this.deleteTarget.set(null);
           this.products.update((list) => list.filter((x) => x.id !== p.id));
           this.drillProductList.update((list) => list.filter((x) => x.id !== p.id));
+          void this.cleanup.afterDelete(p.id);
           this.toast(`Deleted “${p.name}” permanently`);
           this.loadCatalog();
           if (this.drill()) this.reloadDrill();
@@ -2719,6 +2722,7 @@ export class AdminPageComponent implements OnInit {
             this.drillProductList.update((list) =>
               list.filter((x) => x.id !== p.id),
             );
+            void this.cleanup.afterDelete(p.id);
             this.toast(`Deleted “${p.name}” permanently`);
             this.loadCatalog();
             if (this.drill()) this.reloadDrill();

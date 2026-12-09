@@ -266,7 +266,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'Use the “Live” switch on a row: on = visible on the website, off = hidden (kept in the admin).',
       'To remove a product completely, click “Delete” and confirm. This cannot be undone.',
     ],
-    tips: ['Prefer hiding over deleting: a hidden product keeps all its pictures and settings for later.'],
+    tips: [
+      'Prefer hiding over deleting: a hidden product keeps all its pictures and settings for later.',
+      'Deleting also removes the product’s pricing calculator, its price on the website and its swatch and filter settings, so nothing is left behind.',
+    ],
     keywords: ['hide', 'unpublish', 'publish', 'live', 'visible', 'remove', 'delete product', 'active'],
     open: { view: 'products', label: 'Open All Products' },
   },
