@@ -213,6 +213,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     tips: [
       'A product with no picture shows “No picture yet” in the shop: add at least one picture per colour.',
       'Keep the short description to one line; it is shown on every shop card.',
+      'Saving keeps you on the product so you can carry on; a message confirms it was saved. Use “Cancel” or the menu to go back to the list.',
     ],
     keywords: ['new product', 'create product', 'editor', 'wizard', 'steps', 'sku'],
     open: { view: 'add', label: 'Open Add New Product' },
@@ -252,6 +253,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'Add its pictures: the first one is the shop picture (the model photo), the others are angles for the Designer.',
       'Keep the colour you want customers to see first at the top of the list.',
       'Save.',
+    ],
+    tips: [
+      'On a product that is already saved, each picture is stored as soon as its upload finishes; you stay on the page. On a new product the pictures are stored when you first press Save.',
+      'Saving keeps you on the product; go back to the list yourself when you are done.',
     ],
     keywords: ['colour', 'color', 'variant', 'images', 'photos', 'pictures', 'upload', 'media', 'swatch colour'],
     open: { view: 'products', label: 'Open All Products' },

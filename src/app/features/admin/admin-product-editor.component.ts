@@ -2365,6 +2365,8 @@ export class AdminProductEditorComponent implements OnChanges {
 
   form = this.emptyForm();
   private loadedProductId: string | null | undefined = undefined;
+  /** Which product this editor was opened for ('new' for a new one); set once per product. */
+  private openedFor: string | undefined;
   private brandsLoaded = false;
   private categoriesLoaded = false;
   private attrsLoaded = false;
@@ -2380,6 +2382,14 @@ export class AdminProductEditorComponent implements OnChanges {
     this.loadAttrDefs();
     this.loadSizes();
     const incomingCategory = this.categoryId || '';
+    // Only (re)start when a different product is asked for. Other inputs (the product list,
+    // categories) change in the background and must never reset or reload what is being edited.
+    const want = this.productId || 'new';
+    if (this.openedFor === want) return;
+    const previous = this.openedFor;
+    this.openedFor = want;
+    // The product this editor just created now has its id: it is the same product, nothing to reload.
+    if (this.productId && previous === 'new' && this.productId === this.persistedId) return;
     if (this.productId) {
       if (this.loadedProductId !== this.productId) {
         this.step.set(Math.min(this.steps.length, Math.max(1, this.startStep || 1)));
@@ -2387,7 +2397,7 @@ export class AdminProductEditorComponent implements OnChanges {
         this.persistedId = this.productId;
         this.loadProduct(this.productId);
       }
-    } else if (this.loadedProductId !== null || !this.form.name) {
+    } else {
       this.step.set(1);
       this.loadedProductId = null;
       this.persistedId = null;
@@ -4155,9 +4165,28 @@ export class AdminProductEditorComponent implements OnChanges {
         payload.colors = colors;
       }
 
+      // A hidden (Off) product is stored by the server, which then answers "not found" when it reads
+      // it back for the reply. The changes are in: fetch the product and carry on with the rest of the save
+      // (pictures, filters, colour tones) instead of stopping half-way.
       const write$ = editingId
-        ? this.catalog.updateProduct(editingId, payload)
-        : this.catalog.createProduct(payload);
+        ? this.catalog.updateProduct(editingId, payload).pipe(
+            catchError((err) =>
+              (err as { status?: number })?.status === 404
+                ? this.catalog.getProduct(editingId).pipe(catchError(() => throwError(() => err)))
+                : throwError(() => err),
+            ),
+          )
+        : payload.isActive === false
+          ? // Created live and hidden straight after, so its id comes back (a hidden one answers "not found").
+            this.catalog.createProduct({ ...payload, isActive: true }).pipe(
+              switchMap((made) =>
+                this.catalog.updateProduct(made.id, { isActive: false }).pipe(
+                  catchError(() => of(made)),
+                  switchMap(() => this.catalog.getProduct(made.id).pipe(catchError(() => of({ ...made, isActive: false })))),
+                ),
+              ),
+            )
+          : this.catalog.createProduct(payload);
 
       this.auth
         .ensureFreshAccessToken()

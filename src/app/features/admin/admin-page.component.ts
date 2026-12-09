@@ -58,6 +58,8 @@ interface ProductEditorState {
   startStandalone: boolean;
   /** Editor step to open on (2 = Details & Pricing). */
   startStep?: number;
+  /** Each opening gets its own editor, so nothing of one product can carry into another. */
+  session?: number;
 }
 
 interface CategoryTreeListRow {
@@ -251,7 +253,9 @@ interface CategoryTreeListRow {
           <div class="alert">{{ error() }}</div>
         }
 
-        @if (editor(); as ed) {
+        @if (editor(); as current) {
+          <!-- A new editor for every product opened: one product's form never carries into another. -->
+          @for (ed of [current]; track ed.session) {
           <tg-admin-product-editor
             [productId]="ed.productId"
             [collections]="collections()"
@@ -269,6 +273,7 @@ interface CategoryTreeListRow {
             (openPricing)="goProducts('pricing')"
             [startStep]="ed.startStep || 1"
           />
+          }
         } @else {
           @if (view() === 'home') {
             <tg-admin-home [tab]="homeTab()" (tabChange)="onHomeTab($event)" />
@@ -2493,30 +2498,42 @@ export class AdminPageComponent implements OnInit {
       });
   }
 
+  private editorSession = 0;
+
+  /**
+   * Opens the editor. `fresh` (a click on Edit / Add) always starts a new editor; an address
+   * change keeps the open one when it is about the same product.
+   */
+  private openEditor(state: ProductEditorState, fresh = false) {
+    const cur = this.editor();
+    const same = !fresh && !!cur && (cur.productId ?? null) === (state.productId ?? null);
+    this.editor.set({ ...state, session: same ? cur!.session : ++this.editorSession });
+  }
+
   startNewProduct(standalone: boolean) {
     const drill = this.drill();
     this.view.set('products');
     this.productsNavOpen.set(true);
-    this.editor.set({
+    this.openEditor({
       productId: null,
       categoryId: standalone ? null : drill?.id ?? null,
       categoryName: standalone ? '' : drill?.name ?? '',
       lockCategory: !standalone && !!drill,
       startStandalone: standalone,
-    });
+    }, true);
     this.syncAdminUrl();
   }
 
   editProduct(p: Product) {
     this.view.set('products');
     this.productsNavOpen.set(true);
-    this.editor.set({
+    this.openEditor({
       productId: p.id,
       categoryId: p.categoryId || p.category?.id || null,
       categoryName: p.category?.name || '',
       lockCategory: false,
       startStandalone: !(p.categoryId || p.category?.id),
-    });
+    }, true);
     this.syncAdminUrl();
   }
 
@@ -2540,10 +2557,14 @@ export class AdminPageComponent implements OnInit {
     this.drillProductList.update(merge);
   }
 
+  /** Saved: the editor stays open on the product (a new one now edits the product it created). */
   onProductSaved(p: Product) {
-    this.toast(`Saved “${p.name}” — live on the storefront`);
-    this.editor.set(null);
-    this.syncAdminUrl();
+    this.toast(p.isActive === false ? `Saved “${p.name}” (hidden from the storefront)` : `Saved “${p.name}” — live on the storefront`);
+    const ed = this.editor();
+    if (ed && (!ed.productId || ed.productId === p.id)) {
+      this.editor.set({ ...ed, productId: p.id, startStep: undefined });
+      this.syncAdminUrl();
+    }
     this.showSavedProduct(p);
     this.loadCatalog();
     if (this.drill()) this.reloadDrill();
@@ -3697,7 +3718,7 @@ export class AdminPageComponent implements OnInit {
           const col = categoryId
             ? this.collections().find((c) => c.id === categoryId)
             : null;
-          this.editor.set({
+          this.openEditor({
             productId: null,
             categoryId: standalone ? null : categoryId,
             categoryName: col?.name || '',
@@ -3714,7 +3735,7 @@ export class AdminPageComponent implements OnInit {
           const col = categoryId
             ? this.collections().find((c) => c.id === categoryId)
             : null;
-          this.editor.set({
+          this.openEditor({
             productId: product,
             categoryId,
             categoryName: col?.name || p?.category?.name || '',
