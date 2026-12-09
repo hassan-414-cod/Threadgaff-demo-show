@@ -251,7 +251,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'Every colour of a product has its own name, colour code and pictures. The first colour in the list is the one the shop shows first.',
     steps: [
       'Open the product and go to Step 4 · Colours & Media.',
-      'Add a colour, give it a clear name (Navy, Heather Grey…) and its HEX colour.',
+      'Add a colour, give it a clear name (Navy, Heather Grey…) and its HEX colour. Its description is written for you: it copies another colour’s description with the new colour’s name swapped in, or else starts from the product’s short description. While you type the name, the description follows it. Once you edit the description yourself, it is yours and stays as you wrote it. If every other colour has the same own price, the new colour starts with that price too.',
       'Add its pictures: the first one is the shop picture (the model photo), the others are angles for the Designer.',
       'Keep the colour you want customers to see first at the top of the list.',
       'Save.',

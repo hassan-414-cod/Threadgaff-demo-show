@@ -120,6 +120,8 @@ interface ColorFormRow {
   tones: string[];
   views: AngleSlot[];
   selected: boolean;
+  /** UI only: the description was filled in automatically and still follows the colour name (until typed in). */
+  autoDesc?: boolean;
 }
 
 interface ExtraAttr {
@@ -1148,10 +1150,14 @@ const DEFAULT_BRAND_NAMES = [
                       <label>Colour description</label>
                       <textarea
                         [(ngModel)]="c.description"
+                        (ngModelChange)="onColourDescription(c)"
                         [name]="'cdesc' + c.id"
                         rows="2"
                         placeholder="Optional — overrides product short description on storefront cards for this colour"
                       ></textarea>
+                      @if (c.autoDesc && c.description) {
+                        <p class="field-hint">Written automatically from this product and its other colours, and it follows the colour name. Edit it freely.</p>
+                      }
                     </div>
 
                     <div class="row-gap">
@@ -3407,13 +3413,17 @@ export class AdminProductEditorComponent implements OnChanges {
 
   addVariant() {
     // UI-only add: append a blank row and focus it so details fields clear for editing.
-    // Existing variants/products are untouched.
+    // Existing variants/products are untouched. Price and description start from the product
+    // (and its other colours), and stay editable.
+    const prices = [...new Set(this.colors.map((c) => c.priceOverride.trim()))];
     this.colors.push({
       id: this.uid(),
       name: '',
       hex: '',
-      priceOverride: '',
+      // every other colour has the same own price: the new one starts with it too
+      priceOverride: prices.length === 1 ? prices[0] : '',
       description: '',
+      autoDesc: true,
       isDefault: this.colors.length === 0,
       cardImage: '',
       webShoot: [],
@@ -3422,6 +3432,7 @@ export class AdminProductEditorComponent implements OnChanges {
       views: DEFAULT_ANGLES.map((label) => ({ label, angle: label.toLowerCase(), src: '' })),
       selected: false,
     });
+    this.fillAutoDescription(this.colors[this.colors.length - 1]);
     this.newVariantName = '';
     this.newVariantHex = '';
     this.formError.set('');
@@ -3476,6 +3487,7 @@ export class AdminProductEditorComponent implements OnChanges {
     dest.tones = [...src.tones];
     dest.priceOverride = src.priceOverride;
     dest.description = src.description;
+    dest.autoDesc = false;
     dest.filters = Object.fromEntries(Object.entries(src.filters).map(([k, v]) => [k, [...v]]));
     dest.cardImage = src.cardImage;
     dest.views = src.views.map((v) => ({ ...v }));
@@ -4233,9 +4245,46 @@ export class AdminProductEditorComponent implements OnChanges {
 
   /** Typing a colour name ("Navy") into a variant with no colour code fills the code in. */
   onVariantName(c: ColorFormRow) {
+    this.fillAutoDescription(c);
     if (this.normalizeHexInput(c.hex)) return;
     const g = this.guessHex(c.name);
     if (g) c.hex = g;
+  }
+
+  /** Typing in the description makes it the admin's own: it stops following the colour name. */
+  onColourDescription(c: ColorFormRow) {
+    c.autoDesc = false;
+  }
+
+  /**
+   * A new colour's description, written for it automatically (it stays editable):
+   *  1. another colour of this product whose description names that colour → the same text with this colour's name;
+   *  2. else the product's short description (or the first sentence of its description), opened with the colour name.
+   */
+  private fillAutoDescription(c: ColorFormRow) {
+    if (!c.autoDesc) return;
+    const name = c.name.trim();
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const o of this.colors) {
+      const own = o.name.trim();
+      const text = o.description.trim();
+      if (o === c || !own || !text) continue;
+      const re = new RegExp(`\\b${esc(own)}\\b`, 'gi');
+      if (!re.test(text)) continue;
+      c.description = text.replace(re, (m) => {
+        const n = name || 'this colour';
+        return m[0] === m[0].toUpperCase() ? n.charAt(0).toUpperCase() + n.slice(1) : n.toLowerCase();
+      });
+      return;
+    }
+    const plain = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const short = plain(this.form.shortDescription || '');
+    const firstSentence = plain(this.form.description || '').match(/^.*?[.!?](\s|$)/)?.[0]?.trim() || '';
+    const base = short || firstSentence;
+    const product = this.form.name.trim();
+    if (!base && !product) return;
+    const lead = name ? `${product ? `${name} ${product}` : name}.` : '';
+    c.description = [lead, base].filter(Boolean).join(' ');
   }
 
   /**
