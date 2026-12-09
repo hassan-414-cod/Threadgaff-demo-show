@@ -234,10 +234,12 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     tips: [
       'Washing instructions go in “Care / washing instructions”.',
       'Type the sample price as it should read, for example £35.00.',
+      'A product opens in steps: its details and colours show at once, then each colour’s pictures fill in one by one. Big products (many colours and pictures) can take the server 20–40 seconds; there is no time limit, it keeps loading. Save unlocks when everything is in. If the connection or the server fails, press “Try again”.',
     ],
     keywords: [
       'description', 'specs', 'specifications', 'care', 'washing', 'wash instructions', 'sample price',
       'spec status', 'approved', 'draft', 'lead time', 'measurements', 'composition', 'gsm', 'packaging',
+      'loading', 'slow', 'failed to load product', 'cannot reach the api', 'try again',
     ],
     open: { view: 'products', label: 'Open All Products' },
   },

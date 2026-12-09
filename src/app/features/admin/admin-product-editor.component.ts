@@ -221,8 +221,22 @@ const DEFAULT_BRAND_NAMES = [
         </div>
       </div>
 
+      @if (loadStage()) {
+        <div class="load-stage" role="status">
+          <span class="load-dot" aria-hidden="true"></span>
+          {{ loadStage() }}
+          @if (slowLoad()) {
+            <small>This product has many colours and pictures, so the server takes a while (often 20–30 s). It keeps loading until it arrives. Save unlocks when everything is in.</small>
+          }
+        </div>
+      }
       @if (formError()) {
-        <div class="alert">{{ formError() }}</div>
+        <div class="alert">
+          {{ formError() }}
+          @if (loadFailed()) {
+            <button type="button" class="btn btn-ghost btn-retry" (click)="retryLoad()">Try again</button>
+          }
+        </div>
       }
 
       <nav class="stepper-card" aria-label="Product steps">
@@ -1628,6 +1642,18 @@ const DEFAULT_BRAND_NAMES = [
       background: #f8e8e6; color: #8b3a2f; padding: 12px 14px;
       border-radius: 8px; margin-bottom: 16px; font-size: 0.85rem;
     }
+    .btn-retry { margin-left: 10px; padding: 4px 12px; font-size: 0.8rem; }
+    .load-stage {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      background: #eef2ea; color: #3d4b37; padding: 10px 14px;
+      border-radius: 8px; margin-bottom: 16px; font-size: 0.85rem; font-weight: 600;
+    }
+    .load-stage small { width: 100%; font-weight: 400; color: #5c6656; }
+    .load-dot {
+      width: 10px; height: 10px; border-radius: 50%; background: #3d4b37;
+      animation: loadPulse 1s ease-in-out infinite;
+    }
+    @keyframes loadPulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
     .step-off { display: none !important; }
     .stepper-card {
@@ -2256,6 +2282,15 @@ export class AdminProductEditorComponent implements OnChanges {
 
   readonly busy = signal(false);
   readonly formError = signal('');
+  /** True while a product takes more than 5 s to arrive (big products are slow on the server). */
+  readonly slowLoad = signal(false);
+  private slowLoadTimer?: ReturnType<typeof setTimeout>;
+  /** What the step-by-step product load is doing now ('' when done). */
+  readonly loadStage = signal('');
+  /** The product could not be loaded: Save stays locked and "Try again" shows. */
+  readonly loadFailed = signal(false);
+  private loadSeq = 0;
+  private lastLoad: { id: string; asClone: boolean } | null = null;
   readonly deleteConfirmOpen = signal(false);
   readonly focusedIndex = signal(0);
   /** Shown when blank / unreadable colour codes were filled in automatically. */
@@ -4068,7 +4103,11 @@ export class AdminProductEditorComponent implements OnChanges {
 
   save() {
     if (this.productLoadInFlight) {
-      this.formError.set('Product is still loading — wait a moment, then Save again.');
+      this.formError.set(
+        this.loadFailed()
+          ? 'This product did not finish loading, so it cannot be saved (that could overwrite its pictures). Press Try again first.'
+          : 'The product is still loading — Save unlocks when every colour is in.',
+      );
       return;
     }
     if (!this.flushPendingNewVariant()) {
@@ -4387,21 +4426,93 @@ export class AdminProductEditorComponent implements OnChanges {
     this.formError.set('');
   }
 
+  /**
+   * Opens a product in steps, so the admin sees it build up instead of waiting on an empty form:
+   * 1. at once, what the product list already holds (name, details, prices, colours);
+   * 2. the full product from the server (no time limit: a big one takes 20–30 s);
+   * 3. each colour's pictures filled in one colour at a time.
+   * Save stays locked until every step is done, so a half-loaded product can never overwrite the saved one.
+   */
   private loadProduct(id: string, asClone = false) {
+    const seq = ++this.loadSeq;
+    this.lastLoad = { id, asClone };
+    this.loadFailed.set(false);
     this.busy.set(true);
     this.productLoadInFlight = true;
+    this.formError.set('');
+    clearTimeout(this.slowLoadTimer);
+    this.slowLoad.set(false);
+    this.slowLoadTimer = setTimeout(() => this.slowLoad.set(true), 5000);
+
+    // 1. the basics, straight away
+    const preview = this.existingProducts.find((x) => x.id === id);
+    let previewForm = '';
+    let previewPictures = new Map<string, Pick<ColorFormRow, 'cardImage' | 'webShoot' | 'views'>>();
+    if (preview) {
+      this.applyProduct(preview, asClone, undefined, true);
+      previewForm = JSON.stringify(this.form);
+      previewPictures = new Map(this.colors.map((c) => [c.id, { cardImage: c.cardImage, webShoot: c.webShoot, views: c.views }]));
+      this.loadStage.set(`Details shown. Loading the pictures of ${this.colors.length || 'the'} colour${this.colors.length === 1 ? '' : 's'}…`);
+    } else {
+      this.loadStage.set('Loading the product…');
+    }
+
+    const finish = () => {
+      clearTimeout(this.slowLoadTimer);
+      this.slowLoad.set(false);
+      this.loadStage.set('');
+      this.busy.set(false);
+      this.productLoadInFlight = false;
+    };
+
+    // 2. the full product
     this.catalog.getProduct(id).subscribe({
       next: (p) => {
-        this.busy.set(false);
-        this.productLoadInFlight = false;
+        if (seq !== this.loadSeq) return; // another product was opened meanwhile
+        clearTimeout(this.slowLoadTimer);
+        this.slowLoad.set(false);
+        // keep anything the admin typed into the details while waiting
+        const typed = preview && JSON.stringify(this.form) !== previewForm ? this.form : null;
         this.applyProduct(p, asClone);
+        if (typed) this.form = typed;
+
+        // 3. fill in the colours one by one (each shows what it had in the preview until its turn)
+        const rows = this.colors;
+        const full = rows.map((c) => ({ cardImage: c.cardImage, webShoot: c.webShoot, views: c.views }));
+        rows.forEach((c) => {
+          const before = previewPictures.get(c.id);
+          c.cardImage = before?.cardImage ?? '';
+          c.webShoot = before?.webShoot ?? [];
+          c.views = before?.views ?? c.views.map((v) => ({ ...v, src: '' }));
+        });
+        let i = 0;
+        const step = () => {
+          if (seq !== this.loadSeq || this.colors !== rows) return;
+          if (i >= rows.length) {
+            finish();
+            return;
+          }
+          Object.assign(rows[i], full[i]);
+          this.loadStage.set(`Loaded colour ${i + 1} of ${rows.length}: ${rows[i].name || 'unnamed'}`);
+          i++;
+          setTimeout(step, 220);
+        };
+        step();
       },
       error: (err) => {
+        if (seq !== this.loadSeq) return;
+        clearTimeout(this.slowLoadTimer);
+        this.slowLoad.set(false);
+        this.loadStage.set('');
         this.busy.set(false);
-        this.productLoadInFlight = false;
+        // Save stays locked: what is on screen is not the whole product
+        this.productLoadInFlight = true;
+        this.loadFailed.set(true);
         const msg = err?.error?.message;
         const status = err?.status;
-        if (!status || status === 0) {
+        if (status === 502 || status === 503 || status === 504) {
+          this.formError.set('The server is busy right now and could not send this product. Please try again in a moment.');
+        } else if (!status || status === 0) {
           this.formError.set(
             'Failed to load product — cannot reach the API. Check your connection to threadgaff.rafehahmad.com or start the Nest backend on :3000.',
           );
@@ -4414,10 +4525,17 @@ export class AdminProductEditorComponent implements OnChanges {
     });
   }
 
+  /** Opens the product again after it failed to load ("Try again"). */
+  retryLoad() {
+    if (this.lastLoad) this.loadProduct(this.lastLoad.id, this.lastLoad.asClone);
+  }
+
   private applyProduct(
     p: Product,
     asClone: boolean,
     keep?: { rows: Array<{ name: string; filters: Record<string, string[]> }>; extras: Record<string, string[]> },
+    /** The quick first view from the product list: skip the extra lookups, the full product follows. */
+    quick = false,
   ) {
     this.pendingAttrProduct = p;
     this.knownImageIds = new Set();
@@ -4526,6 +4644,7 @@ export class AdminProductEditorComponent implements OnChanges {
     }
     this.liveAngleIndex.set(0);
     this.hydrateDefaultAngles(p);
+    if (quick) return;
     // each colour's own filters (and the product's extra ticks) live in the site settings, by colour name
     if (keep) this.applyKept(keep.rows, keep.extras);
     else void this.loadVariantFilters(p.id);

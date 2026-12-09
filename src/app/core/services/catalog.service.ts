@@ -10,7 +10,6 @@ import {
   catchError,
   switchMap,
   throwError,
-  timeout,
 } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
@@ -270,7 +269,6 @@ export class CatalogService {
           )
           .map((p) => ({ ...p, isActive: p.isActive !== false, sortOrder: p.sortOrder ?? 0 }) as Product);
       }),
-      timeout(8000),
       catchError(() => of([] as Product[])),
     );
   }
@@ -288,9 +286,8 @@ export class CatalogService {
     } = {},
   ): Observable<PaginatedProducts> {
     const live$ = this.getProducts({ ...opts, isActive: true });
-    // The hidden list and the export are extras: never let them hold the page up.
+    // The hidden list and the export are extras: if they fail, the live list still shows (no time limit).
     const hidden$ = this.getProducts({ ...opts, isActive: false }).pipe(
-      timeout(8000),
       catchError(() => of(null)),
     );
     return forkJoin([live$, hidden$, this.getCatalogExport()]).pipe(
@@ -335,6 +332,7 @@ export class CatalogService {
     );
   }
 
+  /** One product with all its colours and pictures (big products can take the server 20–30 s; there is no time limit). */
   getProduct(id: string): Observable<Product> {
     return this.http.get<Product>(`${this.base}/products/${id}`);
   }
