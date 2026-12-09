@@ -20,7 +20,7 @@ import {
 } from '../../core/services/catalog.service';
 import { Category, Product, ProductTag } from '../../core/models/catalog.models';
 import { HttpEventType, HttpResponse } from '@angular/common/http';
-import { firstValueFrom, forkJoin, from, of, timer, throwError, timeout } from 'rxjs';
+import { firstValueFrom, forkJoin, from, of, timer, throwError } from 'rxjs';
 import { catchError, filter, map, switchMap, retry, tap } from 'rxjs/operators';
 import { UploadGate } from '../../core/utils/upload-gate';
 import { AuthService } from '../../core/services/auth.service';
@@ -40,9 +40,30 @@ import { MAX_EXTRA_TONES, cleanTones, normTone, toneBackground } from '../../cor
 
 /** An image slot's upload: `progress` is 0–100 of the bytes sent. */
 interface UploadSlotState {
-  status: 'uploading' | 'failed';
+  /** waiting = stored on the server, its copy is put in place when the colour's last photo is done */
+  status: 'uploading' | 'failed' | 'waiting';
   message?: string;
   progress?: number;
+}
+
+/** The photos of one colour that are being uploaded together (see the upload sequence in the editor). */
+interface ColourBatch {
+  row: ColorFormRow;
+  /** photos still on their way */
+  jobs: number;
+  /** > 0 while more photos are still being added to the batch */
+  hold: number;
+  total: number;
+  failed: number;
+  /** uploads whose server copy is looked up once, in the finishing step */
+  lookups: Array<{
+    colorId: string;
+    meta: { role: string; angle: string; sortOrder: number };
+    prior: Set<string>;
+    dataUrl: string;
+  }>;
+  /** the one-time save of a new colour, before its photos */
+  ready: Promise<void> | null;
 }
 
 type ImageRow = NonNullable<Product['images']>[number];
@@ -900,7 +921,9 @@ const DEFAULT_BRAND_NAMES = [
                       (click)="liveAngleIndex.set(i)"
                     >
                       @if (slotSrc(focusedColor(), i, v)) {
-                        <img [src]="shown(slotSrc(focusedColor(), i, v))" [alt]="v.label" loading="lazy" decoding="async" />
+                        @for (s of [shown(slotSrc(focusedColor(), i, v))]; track s) {
+                          <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" [alt]="v.label" loading="lazy" decoding="async" />
+                        }
                       } @else {
                         <span class="thumb-empty">No image</span>
                       }
@@ -1184,6 +1207,9 @@ const DEFAULT_BRAND_NAMES = [
                     <div class="ui-card-h tight angles-head" id="webShoot">
                       <h2 class="side-h">Web shoot ({{ c.webShoot.length }})</h2>
                     </div>
+                    @if (colourBatchText(c); as bt) {
+                      <p class="batch-line" role="status">{{ bt }}</p>
+                    }
                     <p class="fn angles-note">
                       The model and web shoot photos of this colour. The first one is the colour's
                       <strong>main image</strong>: the picture the products page shows for it. Press
@@ -1194,7 +1220,9 @@ const DEFAULT_BRAND_NAMES = [
                       @for (g of c.webShoot; track $index; let gi = $index) {
                         <div class="angle-slot web-shot" [class.is-main]="gi === 0">
                           <span class="slot-tag">{{ gi === 0 ? 'Main image' : 'Photo ' + (gi + 1) }}</span>
-                          <img [src]="shown(g.url)" alt="" loading="lazy" decoding="async" />
+                          @for (s of [shown(g.url)]; track s) {
+                            <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
+                          }
                           <div class="slot-actions">
                             @if (gi > 0) {
                               <button
@@ -1212,8 +1240,10 @@ const DEFAULT_BRAND_NAMES = [
                           </div>
                           @if (uploadInfo(focusedIndex(), 'gallery', g.sortOrder); as u) {
                             <div class="slot-status" [class.is-failed]="u.status === 'failed'" role="status">
-                              @if (u.status === 'uploading') {
-                                {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Saving the photo…' : 'Uploading…' }}
+                              @if (u.status === 'waiting') {
+                                Uploaded ✓ waiting for the rest of this colour
+                              } @else if (u.status === 'uploading') {
+                                {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                                 <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                               } @else {
                                 Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1260,7 +1290,9 @@ const DEFAULT_BRAND_NAMES = [
                             placeholder="Angle name"
                           />
                           @if (slotSrc(c, vi, v)) {
-                            <img [src]="shown(slotSrc(c, vi, v))" alt="" loading="lazy" decoding="async" />
+                            @for (s of [shown(slotSrc(c, vi, v))]; track s) {
+                              <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
+                            }
                           } @else {
                             <div class="thumb-placeholder tall">Upload an angle image</div>
                           }
@@ -1281,8 +1313,10 @@ const DEFAULT_BRAND_NAMES = [
                           </div>
                           @if (uploadInfo(focusedIndex(), 'view', vi + 1); as u) {
                             <div class="slot-status" [class.is-failed]="u.status === 'failed'" role="status">
-                              @if (u.status === 'uploading') {
-                                {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Saving the photo…' : 'Uploading…' }}
+                              @if (u.status === 'waiting') {
+                                Uploaded ✓ waiting for the rest of this colour
+                              } @else if (u.status === 'uploading') {
+                                {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                                 <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                               } @else {
                                 Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1348,7 +1382,9 @@ const DEFAULT_BRAND_NAMES = [
                     <p class="fn">This colour's own picture. It is its main image until the colour has web shoot photos.</p>
                     <div class="swatch-full" [class.is-empty]="!fc.cardImage">
                       @if (fc.cardImage) {
-                        <img [src]="shown(fc.cardImage)" [alt]="(fc.name || 'Variant') + ' card image'" loading="lazy" decoding="async" />
+                        @for (s of [shown(fc.cardImage)]; track s) {
+                          <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" [alt]="(fc.name || 'Variant') + ' card image'" loading="lazy" decoding="async" />
+                        }
                       } @else {
                         <span>No colour image yet. The first model photo is used.</span>
                       }
@@ -1369,8 +1405,10 @@ const DEFAULT_BRAND_NAMES = [
                     </div>
                     @if (uploadInfo(focusedIndex(), 'card', 0); as u) {
                       <div class="slot-status" [class.is-failed]="u.status === 'failed'" role="status">
-                        @if (u.status === 'uploading') {
-                          {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Saving the photo…' : 'Uploading…' }}
+                        @if (u.status === 'waiting') {
+                                Uploaded ✓ waiting for the rest of this colour
+                              } @else if (u.status === 'uploading') {
+                          {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                           <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                         } @else {
                           Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1389,7 +1427,9 @@ const DEFAULT_BRAND_NAMES = [
                             [attr.aria-label]="'Use ' + o.label"
                             (click)="pickVariantImage(o.url)"
                           >
-                            <img [src]="shown(o.url)" [alt]="o.label" loading="lazy" decoding="async" />
+                            @for (s of [shown(o.url)]; track s) {
+                              <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" [alt]="o.label" loading="lazy" decoding="async" />
+                            }
                           </button>
                         }
                       </div>
@@ -1429,7 +1469,9 @@ const DEFAULT_BRAND_NAMES = [
                       [name]="'dang' + i"
                     />
                     @if (v.src) {
-                      <img [src]="shown(v.src)" alt="" loading="lazy" decoding="async" />
+                      @for (s of [shown(v.src)]; track s) {
+                        <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
+                      }
                     } @else {
                       <div class="thumb-placeholder tall">Upload an angle image</div>
                     }
@@ -1450,8 +1492,10 @@ const DEFAULT_BRAND_NAMES = [
                     </div>
                     @if (uploadInfo(-1, 'view', i + 1); as u) {
                       <div class="slot-status" [class.is-failed]="u.status === 'failed'" role="status">
-                        @if (u.status === 'uploading') {
-                          {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Saving the photo…' : 'Uploading…' }}
+                        @if (u.status === 'waiting') {
+                                Uploaded ✓ waiting for the rest of this colour
+                              } @else if (u.status === 'uploading') {
+                          {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                           <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                         } @else {
                           Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1654,6 +1698,15 @@ const DEFAULT_BRAND_NAMES = [
       animation: loadPulse 1s ease-in-out infinite;
     }
     @keyframes loadPulse { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+    /* A picture frame starts empty (soft grey) until its own picture has arrived: never the previous colour's. */
+    img.pic { background: #ebe8e1; animation: picWait 1.4s ease-in-out infinite; }
+    img.pic.ok { background: transparent; animation: none; }
+    .batch-line {
+      margin: 6px 0 10px; padding: 8px 12px; border-radius: 8px;
+      background: #eef2ea; color: #3d4b37; font-size: 0.82rem; font-weight: 600;
+    }
+    img.pic[src=''] { visibility: hidden; }
+    @keyframes picWait { 0%, 100% { background-color: #ebe8e1; } 50% { background-color: #f4f2ed; } }
 
     .step-off { display: none !important; }
     .stepper-card {
@@ -2299,6 +2352,12 @@ export class AdminProductEditorComponent implements OnChanges {
   readonly uploadState = signal<Record<string, UploadSlotState>>({});
   /** Up to three uploads at a time; the same slot is never sent twice at once. */
   private readonly gate = new UploadGate(3);
+  /** Upload batches, one per colour (see the upload sequence). */
+  private readonly batches = new Map<ColorFormRow, ColourBatch>();
+  /** The line under a colour's photos while its batch runs, by colour id. */
+  readonly batchText = signal(new Map<ColorFormRow, string>());
+  /** Colours in their finishing step right now. */
+  private readonly finishing = new Set<Promise<unknown>>();
   private readonly slotJobs = new Map<string, Promise<void>>();
   /** What the Save button says while it works ("" = plain "Saving…"). */
   readonly saveNote = signal('');
@@ -3412,18 +3471,40 @@ export class AdminProductEditorComponent implements OnChanges {
     this.newAngleLabel = '';
   }
 
+  /** While the product is still loading, pictures cannot be added: the colours on screen are not the full ones yet. */
+  private blockedWhileLoading(event: Event): boolean {
+    if (!this.productLoadInFlight || !(this.productId || this.persistedId)) return false;
+    (event.target as HTMLInputElement).value = '';
+    this.formError.set(
+      this.loadFailed()
+        ? 'This product did not finish loading. Press Try again, then add the pictures.'
+        : 'The product is still loading. Add pictures once every colour is in.',
+    );
+    return true;
+  }
+
   /** Adds the chosen photos to the colour's web shoot; each uploads in the background as soon as it is picked. */
   async onWebShootFiles(event: Event, ci: number) {
+    if (this.blockedWhileLoading(event)) return;
     const input = event.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
-    for (const file of files) {
-      const src = await this.readFile(file).catch(() => '');
-      const row = this.colors[ci];
-      if (!src || !row) continue;
-      const sortOrder = Math.max(0, ...row.webShoot.map((g) => g.sortOrder)) + 1;
-      row.webShoot.push({ url: src, angle: 'other', sortOrder });
-      void this.persistColorImageNow(ci, src, { role: 'gallery', angle: 'other', sortOrder });
+    // all the photos picked together are one batch: the colour finishes once, after the last of them
+    const owner = this.colors[ci];
+    const batched = !!(owner && (this.productId || this.persistedId));
+    if (batched) this.holdBatch(owner, true);
+    try {
+      for (const file of files) {
+        const src = await this.readFile(file).catch(() => '');
+        const at = owner ? this.colors.indexOf(owner) : ci;
+        const row = this.colors[at];
+        if (!src || !row) continue;
+        const sortOrder = Math.max(0, ...row.webShoot.map((g) => g.sortOrder)) + 1;
+        row.webShoot.push({ url: src, angle: 'other', sortOrder });
+        void this.persistColorImageNow(at, src, { role: 'gallery', angle: 'other', sortOrder });
+      }
+    } finally {
+      if (batched) this.holdBatch(owner, false);
     }
   }
 
@@ -3464,6 +3545,7 @@ export class AdminProductEditorComponent implements OnChanges {
   }
 
   onColorCardImage(event: Event, i: number) {
+    if (this.blockedWhileLoading(event)) return;
     this.readImage(event, 640, 0.62).then((src) => {
       if (!this.colors[i]) return;
       this.colors[i].cardImage = src;
@@ -3476,6 +3558,7 @@ export class AdminProductEditorComponent implements OnChanges {
   }
 
   onColorAngleImage(event: Event, ci: number, vi: number) {
+    if (this.blockedWhileLoading(event)) return;
     this.readImage(event, 520, 0.55).then((src) => {
       const row = this.colors[ci];
       if (!row?.views[vi]) return;
@@ -3504,6 +3587,7 @@ export class AdminProductEditorComponent implements OnChanges {
   }
 
   onDefaultAngleImage(event: Event, i: number) {
+    if (this.blockedWhileLoading(event)) return;
     this.readImage(event, 520, 0.55).then((src) => {
       if (!this.defaultAngles[i]) return;
       this.defaultAngles[i].src = src;
@@ -3529,7 +3613,7 @@ export class AdminProductEditorComponent implements OnChanges {
 
   private fetchProduct(productId: string): Promise<Product | null> {
     return new Promise((resolve) =>
-      this.catalog.getProduct(productId).subscribe({ next: resolve, error: () => resolve(null) }),
+      this.catalog.getProduct(productId, true).subscribe({ next: resolve, error: () => resolve(null) }),
     );
   }
 
@@ -3660,8 +3744,8 @@ export class AdminProductEditorComponent implements OnChanges {
   }
 
   /**
-   * One upload. It is only given up on when no data moves for 45 s, so a big photo on a slow
-   * line is never cut off while it is still going out. Connection hiccups are retried (3 tries).
+   * One upload. There is no time limit: a big photo or a slow server is simply waited for.
+   * Only a dropped connection or a server error is retried (3 tries).
    */
   private async uploadWithRetry(
     productId: string,
@@ -3680,7 +3764,7 @@ export class AdminProductEditorComponent implements OnChanges {
                 onProgress?.(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
               }
             }),
-            timeout({ each: 45000 }),
+
             filter((ev): ev is HttpResponse<unknown> => ev.type === HttpEventType.Response),
             map((ev) => ev.body),
           ),
@@ -3743,87 +3827,190 @@ export class AdminProductEditorComponent implements OnChanges {
     throw last;
   }
 
-  /** Upload a variant image immediately when the product already exists. */
+  // ───── Upload sequence, one batch per colour ─────
+  //  1. Prepare: a colour that is new is saved to the server ONCE, before its photos, alone
+  //     (it waits for running uploads and nothing else starts meanwhile), so saves never clash with uploads.
+  //  2. Upload: every photo of the colour goes up (up to three at a time over all colours). No save per photo.
+  //  3. Finish: when the colour's last photo is done, ONE step puts the stored copies in place for that
+  //     colour. Colours finish independently, side by side.
+
+  private batchFor(row: ColorFormRow): ColourBatch {
+    let b = this.batches.get(row);
+    if (!b) {
+      b = { row, jobs: 0, hold: 0, total: 0, failed: 0, lookups: [], ready: null };
+      this.batches.set(row, b);
+    }
+    return b;
+  }
+
+  /** What the colour's upload batch is doing, for the line under its photos ('' when idle). */
+  colourBatchText(c: ColorFormRow | null | undefined): string {
+    return (c && this.batchText().get(c)) || '';
+  }
+
+  /** Keyed by the colour row itself: a new colour's id changes when it is first saved. */
+  private setBatchText(row: ColorFormRow, text: string) {
+    this.batchText.update((m) => {
+      const next = new Map(m);
+      if (text) next.set(row, text);
+      else next.delete(row);
+      return next;
+    });
+  }
+
+  private batchProgressText(b: ColourBatch) {
+    const name = b.row.name.trim() || 'this colour';
+    const done = b.total - b.jobs;
+    this.setBatchText(b.row, `Uploading ${name}: ${done} of ${b.total} photo${b.total === 1 ? '' : 's'} done…`);
+  }
+
+  /** Keeps a batch open while several photos are still being added (so it cannot finish after the first one). */
+  private holdBatch(row: ColorFormRow | undefined, on: boolean) {
+    if (!row) return;
+    const b = this.batchFor(row);
+    b.hold += on ? 1 : -1;
+    if (!on) this.maybeFinishBatch(b);
+  }
+
+  private maybeFinishBatch(b: ColourBatch) {
+    if (b.jobs > 0 || b.hold > 0) return;
+    if (this.batches.get(b.row) === b) this.batches.delete(b.row);
+    if (!b.total) return;
+    const p = this.finishBatch(b).catch(() => undefined);
+    this.finishing.add(p);
+    void p.finally(() => this.finishing.delete(p));
+  }
+
+  /** Resolves when every upload AND every colour's finishing step is done (Save waits for this). */
+  private async uploadsSettled(): Promise<void> {
+    for (;;) {
+      await this.gate.idle();
+      const pending = [...this.finishing];
+      if (!pending.length && !this.batches.size) return;
+      await Promise.allSettled(pending.length ? pending : [new Promise((r) => setTimeout(r, 300))]);
+    }
+  }
+
+  /** Step 3: once per colour, after all its photos are up. */
+  private async finishBatch(b: ColourBatch) {
+    const name = b.row.name.trim() || 'this colour';
+    const productId = this.productId || this.persistedId;
+    if (b.lookups.length && productId) {
+      this.setBatchText(b.row, `Saving ${name}…`);
+      // no time limit; only a real failure is tried again (3 tries)
+      let fresh: Product | null = null;
+      for (let attempt = 1; attempt <= 3 && !fresh; attempt++) {
+        fresh = await this.fetchProduct(productId);
+        if (!fresh && attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+      if (fresh) {
+        this.rememberImageIds(fresh);
+        for (const l of b.lookups) {
+          const ci = this.colors.indexOf(b.row);
+          if (ci < 0) break;
+          this.applyUploadedColorImage(fresh, ci, l.colorId, l.meta, l.prior, l.dataUrl);
+          this.setUpload(this.uploadKey(ci, l.meta.role, l.meta.sortOrder), null);
+        }
+      } else {
+        // the photos are stored; only showing the server copies failed: they appear when the product is opened again
+        for (const l of b.lookups) {
+          const ci = this.colors.indexOf(b.row);
+          if (ci >= 0) this.setUpload(this.uploadKey(ci, l.meta.role, l.meta.sortOrder), null);
+        }
+      }
+    }
+    const ok = b.total - b.failed;
+    this.setBatchText(
+      b.row,
+      b.failed
+        ? `${name}: ${ok} of ${b.total} photos saved, ${b.failed} failed (press Retry on ${b.failed === 1 ? 'it' : 'them'}).`
+        : `${name}: all ${b.total} photo${b.total === 1 ? '' : 's'} saved ✓`,
+    );
+    const row = b.row;
+    setTimeout(() => {
+      if (!this.batches.has(row) && !b.failed) this.setBatchText(row, '');
+    }, 5000);
+  }
+
+  /** Step 1: a colour that is not on the server yet is saved once, alone, before its photos go up. */
+  private prepareColour(b: ColourBatch, idOf: () => string): Promise<void> {
+    if (idOf()) return Promise.resolve();
+    if (!b.ready) {
+      this.setBatchText(b.row, `Preparing ${b.row.name.trim() || 'this colour'}…`);
+      b.ready = this.gate.run(() => this.ensureColorsPersisted(), true);
+    }
+    return b.ready;
+  }
+
+  /** Step 2: one photo of a colour. */
   private persistColorImageNow(
     colorIndex: number,
     dataUrl: string,
     meta: { role: string; angle: string; sortOrder: number },
   ): Promise<void> {
     const productId = this.productId || this.persistedId;
-    if (!productId || !this.colors[colorIndex] || !dataUrl.startsWith('data:')) return Promise.resolve();
+    const row = this.colors[colorIndex];
+    if (!productId || !row || !dataUrl.startsWith('data:')) return Promise.resolve();
     const key = this.uploadKey(colorIndex, meta.role, meta.sortOrder);
     this.setUpload(key, { status: 'uploading', progress: 0 });
-    const idOf = () =>
-      this.isUuid(this.colors[colorIndex]?.id) ? this.colors[colorIndex].id : '';
-    // A variant that is not saved yet has to be saved first, and that must not overlap other uploads.
-    return this.enqueueUpload(
-      key,
-      async () => {
-        try {
-          // Replaced or cleared again before its turn: there is nothing left to send.
-          if (!this.slotHolds(colorIndex, meta.role, meta.sortOrder, dataUrl)) {
-            this.setUpload(key, null);
-            return;
-          }
-          let colorId = idOf();
-          if (!colorId) {
-            await this.ensureColorsPersisted();
-            colorId = idOf();
-          }
-          if (!colorId) throw new Error('This variant is not saved yet. Press Save, then upload again.');
-          const prior = new Set(this.knownImageIds);
-          const file = this.dataUrlToFile(dataUrl, `${meta.role}-${meta.angle}.jpg`);
-          const progress = (p: number) => this.setProgress(key, p);
-          let body: unknown;
-          try {
-            body = await this.uploadAdaptive(productId, file, { ...meta, productColorId: colorId }, progress);
-          } catch (err) {
-            if (this.isTransient(err)) throw err;
-            // The variant may have been recreated by an earlier save: refresh its id and try once more.
-            await this.ensureColorsPersisted();
-            const again = idOf();
-            if (!again || again === colorId) throw err;
-            colorId = again;
-            body = await this.uploadAdaptive(productId, file, { ...meta, productColorId: colorId }, progress);
-          }
-          this.setProgress(key, 100);
-          await this.applyColorUpload(productId, body, colorIndex, colorId, meta, prior, dataUrl);
-          this.setUpload(key, null);
-        } catch (err) {
-          this.setUpload(key, { status: 'failed', message: this.errText(err) });
-        }
-      },
-      !idOf(),
-    );
-  }
+    const batch = this.batchFor(row);
+    batch.jobs++;
+    batch.total++;
+    this.batchProgressText(batch);
+    const keyNow = () => this.uploadKey(this.colors.indexOf(row), meta.role, meta.sortOrder);
+    const idOf = () => (this.isUuid(row.id) ? row.id : '');
 
-  /**
-   * Puts the new server copy into the slot. Normally the upload answer already says which image
-   * it is; only when it does not is the product fetched once to find out.
-   */
-  private async applyColorUpload(
-    productId: string,
-    body: unknown,
-    colorIndex: number,
-    colorId: string,
-    meta: { role: string; angle: string; sortOrder: number },
-    prior: Set<string>,
-    dataUrl: string,
-  ) {
-    const answer = this.readUploadAnswer(body);
-    let done = false;
-    if (answer.image) {
-      this.knownImageIds.add(answer.image.id);
-      done = this.putUploadedUrl(colorIndex, meta, answer.image.url, dataUrl);
-    } else if (answer.product) {
-      done = this.applyUploadedColorImage(answer.product, colorIndex, colorId, meta, prior, dataUrl);
-      this.rememberImageIds(answer.product);
-    }
-    if (done) return;
-    const fresh = await this.fetchProduct(productId);
-    if (!fresh) return;
-    this.applyUploadedColorImage(fresh, colorIndex, colorId, meta, prior, dataUrl);
-    this.rememberImageIds(fresh);
+    const job = async () => {
+      try {
+        const ci = this.colors.indexOf(row);
+        // Removed, replaced or cleared again before its turn: there is nothing left to send.
+        if (ci < 0 || !this.slotHolds(ci, meta.role, meta.sortOrder, dataUrl)) {
+          this.setUpload(keyNow(), null);
+          return;
+        }
+        const colorId = idOf();
+        if (!colorId) throw new Error('This colour could not be saved first. Press Save, then Retry.');
+        const prior = new Set(this.knownImageIds);
+        const file = this.dataUrlToFile(dataUrl, `${meta.role}-${meta.angle}.jpg`);
+        const body = await this.uploadAdaptive(productId, file, { ...meta, productColorId: colorId }, (p) =>
+          this.setProgress(keyNow(), p),
+        );
+        const at = this.colors.indexOf(row);
+        const answer = this.readUploadAnswer(body);
+        let placed = false;
+        if (at >= 0 && answer.image) {
+          this.knownImageIds.add(answer.image.id);
+          placed = this.putUploadedUrl(at, meta, answer.image.url, dataUrl);
+        } else if (at >= 0 && answer.product) {
+          this.rememberImageIds(answer.product);
+          placed = this.applyUploadedColorImage(answer.product, at, colorId, meta, prior, dataUrl);
+        }
+        if (placed) {
+          this.setUpload(keyNow(), null);
+        } else {
+          // stored on the server; its copy is put in place in the colour's finishing step
+          batch.lookups.push({ colorId, meta, prior, dataUrl });
+          this.setUpload(keyNow(), { status: 'waiting' });
+        }
+      } catch (err) {
+        batch.failed++;
+        this.setUpload(keyNow(), { status: 'failed', message: this.errText(err) });
+      } finally {
+        batch.jobs--;
+        if (batch.jobs > 0 || batch.hold > 0) this.batchProgressText(batch);
+        this.maybeFinishBatch(batch);
+      }
+    };
+
+    return this.prepareColour(batch, idOf).then(
+      () => this.enqueueUpload(key, job),
+      async (err) => {
+        batch.failed++;
+        this.setUpload(keyNow(), { status: 'failed', message: this.errText(err) });
+        batch.jobs--;
+        this.maybeFinishBatch(batch);
+      },
+    );
   }
 
   private applyUploadedColorImage(
@@ -4025,7 +4212,7 @@ export class AdminProductEditorComponent implements OnChanges {
               resolve();
               return;
             }
-            this.catalog.getProduct(productId).subscribe({
+            this.catalog.getProduct(productId, true).subscribe({
               next: (fresh) => {
                 this.syncLocalColorIds(fresh);
                 resolve();
@@ -4211,7 +4398,7 @@ export class AdminProductEditorComponent implements OnChanges {
         ? this.catalog.updateProduct(editingId, payload).pipe(
             catchError((err) =>
               (err as { status?: number })?.status === 404
-                ? this.catalog.getProduct(editingId).pipe(catchError(() => throwError(() => err)))
+                ? this.catalog.getProduct(editingId, true).pipe(catchError(() => throwError(() => err)))
                 : throwError(() => err),
             ),
           )
@@ -4221,7 +4408,7 @@ export class AdminProductEditorComponent implements OnChanges {
               switchMap((made) =>
                 this.catalog.updateProduct(made.id, { isActive: false }).pipe(
                   catchError(() => of(made)),
-                  switchMap(() => this.catalog.getProduct(made.id).pipe(catchError(() => of({ ...made, isActive: false })))),
+                  switchMap(() => this.catalog.getProduct(made.id, true).pipe(catchError(() => of({ ...made, isActive: false })))),
                 ),
               ),
             )
@@ -4250,7 +4437,7 @@ export class AdminProductEditorComponent implements OnChanges {
             this.syncLocalColorIds(saved);
             return this.uploadPendingImages(saved.id, saved).pipe(
               switchMap((uploadOk) =>
-                this.catalog.getProduct(saved.id).pipe(
+                this.catalog.getProduct(saved.id, true).pipe(
                   map((fresh) => ({ fresh, uploadOk })),
                   catchError(() => of({ fresh: saved, uploadOk })),
                 ),
@@ -4313,7 +4500,7 @@ export class AdminProductEditorComponent implements OnChanges {
     };
     // Photos still going up are let finish first, so they are neither lost nor sent twice.
     this.saveNote.set('Finishing uploads…');
-    void this.gate.idle().then(start);
+    void this.uploadsSettled().then(start);
   }
 
   /** Text of the Save button: says what it is doing (finishing uploads, uploading images…). */
@@ -4451,6 +4638,14 @@ export class AdminProductEditorComponent implements OnChanges {
     if (preview) {
       this.applyProduct(preview, asClone, undefined, true);
       previewForm = JSON.stringify(this.form);
+      // The product list does not hold every colour's pictures reliably, so show none of them yet:
+      // each colour gets its own pictures from the full product, never somebody else's.
+      for (const c of this.colors) {
+        c.cardImage = '';
+        c.webShoot = [];
+        c.views = c.views.map((v) => ({ ...v, src: '' }));
+      }
+      this.defaultAngles = this.defaultAngles.map((v) => ({ ...v, src: '' }));
       previewPictures = new Map(this.colors.map((c) => [c.id, { cardImage: c.cardImage, webShoot: c.webShoot, views: c.views }]));
       this.loadStage.set(`Details shown. Loading the pictures of ${this.colors.length || 'the'} colour${this.colors.length === 1 ? '' : 's'}…`);
     } else {
@@ -5030,7 +5225,7 @@ export class AdminProductEditorComponent implements OnChanges {
     // Nothing waiting to go up: no need to look the product up again here.
     if (!this.hasPendingImages()) return of(true);
     // Refetch so we always have real color UUIDs after create/replace
-    return this.catalog.getProduct(productId).pipe(
+    return this.catalog.getProduct(productId, true).pipe(
       catchError(() => of(saved)),
       switchMap((fresh) => {
         this.syncLocalColorIds(fresh);

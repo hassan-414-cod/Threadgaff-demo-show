@@ -3014,7 +3014,7 @@ export class AdminPageComponent implements OnInit {
 
   /** Images already on the cover store, read from the product or (for inactive ones) the admin list. */
   private async coverStoreImages(id: string): Promise<Array<{ id: string; url: string }>> {
-    const fresh = await firstValueFrom(this.catalog.getProduct(id)).catch(() => null);
+    const fresh = await firstValueFrom(this.catalog.getProduct(id, true)).catch(() => null);
     if (fresh?.images) return fresh.images;
     const listed = await firstValueFrom(this.catalog.findCoverStore()).catch(() => null);
     return listed?.images || [];

@@ -18,7 +18,8 @@ export const retryGetInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
     retry({
       count: 2,
-      delay: (err, attempt) => (isTransient(err) ? timer(1000 * attempt) : throwError(() => err)),
+      // a busy server needs a moment to recover: wait 3 s, then 6 s
+      delay: (err, attempt) => (isTransient(err) ? timer(3000 * attempt) : throwError(() => err)),
     }),
   );
 };

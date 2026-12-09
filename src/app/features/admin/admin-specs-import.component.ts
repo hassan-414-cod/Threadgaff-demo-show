@@ -304,7 +304,7 @@ export class AdminSpecsImportComponent implements OnInit {
         this.bump();
         try {
           // Always start from the latest saved product, never from what was loaded for the preview.
-          const fresh = await firstValueFrom(this.catalog.getProduct(plan.product!.id));
+          const fresh = await firstValueFrom(this.catalog.getProduct(plan.product!.id, true));
           const attrs = this.inputsOf(fresh);
           backup.items.push({
             id: fresh.id, name: fresh.name,

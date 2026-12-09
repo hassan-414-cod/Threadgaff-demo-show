@@ -10,6 +10,8 @@ import {
   catchError,
   switchMap,
   throwError,
+  finalize,
+  shareReplay,
 } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
@@ -332,10 +334,26 @@ export class CatalogService {
     );
   }
 
-  /** One product with all its colours and pictures (big products can take the server 20–30 s; there is no time limit). */
-  getProduct(id: string): Observable<Product> {
-    return this.http.get<Product>(`${this.base}/products/${id}`);
+  /**
+   * One product with all its colours and pictures (big products can take the server 20–40 s; there is no
+   * time limit). If the same product is already on its way, that request is shared instead of asking the
+   * server again: a big product asked for twice at once is what overloads it (503).
+   * `fresh` starts a new request, for when the answer must include something that just changed (an upload).
+   */
+  getProduct(id: string, fresh = false): Observable<Product> {
+    const running = fresh ? undefined : this.productInFlight.get(id);
+    if (running) return running;
+    const req = this.http.get<Product>(`${this.base}/products/${id}`).pipe(
+      finalize(() => {
+        if (this.productInFlight.get(id) === req) this.productInFlight.delete(id);
+      }),
+      shareReplay({ bufferSize: 1, refCount: false }),
+    );
+    this.productInFlight.set(id, req);
+    return req;
   }
+
+  private readonly productInFlight = new Map<string, Observable<Product>>();
 
   /**
    * List endpoints often omit per-colour images. Hydrate those products so

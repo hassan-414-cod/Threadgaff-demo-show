@@ -77,7 +77,7 @@ export class HomeMediaService {
   }
 
   private async imagesOf(id: string): Promise<Array<{ id: string; url: string }>> {
-    const fresh = await firstValueFrom(this.catalog.getProduct(id)).catch(() => null);
+    const fresh = await firstValueFrom(this.catalog.getProduct(id, true)).catch(() => null);
     if (fresh?.images) return fresh.images;
     const listed = await firstValueFrom(this.catalog.findCoverStore()).catch(() => null);
     return listed?.images || [];

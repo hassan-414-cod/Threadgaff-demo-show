@@ -257,10 +257,13 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'Save.',
     ],
     tips: [
-      'On a product that is already saved, each picture is stored as soon as its upload finishes; you stay on the page. On a new product the pictures are stored when you first press Save.',
+      'On a product that is already saved, the photos you add to a colour go up together in one batch: a new colour is first saved once, then all its photos upload, then the colour is saved once when its last photo is done. The line under “Web shoot” shows the progress (“Uploading Navy: 2 of 5 photos done…”, then “all 5 photos saved ✓”). Several colours can upload at the same time; each finishes on its own.',
+      'There is no time limit on uploads: a slow server is waited for. Only a real failure shows “Upload failed” with a Retry button. Pressing Save while photos are still going up waits for them first, so nothing is lost or sent twice.',
+      'A picture frame stays empty (light grey) until its own picture has arrived, so you never see another colour’s photo in the wrong place. Pictures cannot be added while the product is still loading.',
+      'On a new product the pictures are stored when you first press Save.',
       'Saving keeps you on the product; go back to the list yourself when you are done.',
     ],
-    keywords: ['colour', 'color', 'variant', 'images', 'photos', 'pictures', 'upload', 'media', 'swatch colour'],
+    keywords: ['colour', 'color', 'variant', 'images', 'photos', 'pictures', 'upload', 'media', 'swatch colour', 'upload failed', 'timeout', 'stuck', 'saving the photo', 'retry', 'wrong picture'],
     open: { view: 'products', label: 'Open All Products' },
   },
   {
