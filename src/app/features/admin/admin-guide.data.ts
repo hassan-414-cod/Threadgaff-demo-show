@@ -60,6 +60,7 @@ export const GUIDE_QUICK_MAP: { want: string; where: string; topic: string }[] =
   { want: 'Add a new product', where: 'Products › Add New Product', topic: 'product-add' },
   { want: 'Edit a product, its description or specs', where: 'Products › All Products › Edit', topic: 'product-edit' },
   { want: 'Hide a product from the website', where: 'Products › All Products › Live switch', topic: 'product-live' },
+  { want: 'Copy a product to make a new one', where: 'Products › All Products › Duplicate', topic: 'product-duplicate' },
   { want: 'Put a product in two catalogues', where: 'Product editor › Product categories panel', topic: 'categories' },
   { want: 'Add a neckline, GSM or decoration option', where: 'Products › Attributes', topic: 'attributes' },
   { want: 'Show or hide prices on the website', where: 'Products › Pricing', topic: 'pricing-website' },
@@ -267,6 +268,28 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     ],
     tips: ['Prefer hiding over deleting: a hidden product keeps all its pictures and settings for later.'],
     keywords: ['hide', 'unpublish', 'publish', 'live', 'visible', 'remove', 'delete product', 'active'],
+    open: { view: 'products', label: 'Open All Products' },
+  },
+  {
+    id: 'product-duplicate',
+    chapter: 'Products',
+    title: 'Duplicating a product',
+    summary:
+      'Make a full copy of a product to start a new one from it: details, categories, colours and pictures, sizes, specifications, filters and its pricing calculator are all copied.',
+    steps: [
+      'Go to All Products (or open a catalogue under Categories).',
+      'Click “Duplicate” on the product’s row (between Edit and Delete).',
+      'Choose “Same name” to keep the name, or “Different name” and type the new name.',
+      'Leave “Keep the copy hidden (Off) until I’ve edited it” ticked so customers do not see two identical products.',
+      'Click “Duplicate”. The copy appears in the list; click “Edit” on it to change what is different.',
+      'When the copy is ready, switch it “Live”.',
+    ],
+    tips: [
+      'The copy gets its own web address (slug), for example “polo-shirts-copy”, and its own SKU ending in “-COPY”. You can change both in the editor.',
+      'Pictures are linked, not uploaded again, so duplicating is quick. To give the copy different pictures, upload new ones in its editor.',
+      'If the original’s price is kept off the website, the copy’s price is too.',
+    ],
+    keywords: ['duplicate', 'copy', 'clone', 'same product', 'new from existing', 'template product', 'replicate'],
     open: { view: 'products', label: 'Open All Products' },
   },
   {

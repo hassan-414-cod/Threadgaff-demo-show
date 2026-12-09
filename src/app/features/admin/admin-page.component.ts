@@ -21,6 +21,14 @@ import { AdminGuideComponent } from './admin-guide.component';
 import { GuideTarget } from './admin-guide.data';
 import { SwatchToggleComponent } from '../../shared/swatch-toggle.component';
 import { priceLabel as formatProductPrice } from '../../core/utils/price';
+import { SiteSettingsService } from '../../core/services/site-settings.service';
+import { PricingService } from '../../core/services/pricing.service';
+import {
+  buildDuplicatePayload,
+  copyProductSettings,
+  slugify,
+  uniqueValue,
+} from '../../core/utils/product-duplicate';
 
 type AdminView =
   | 'overview'
@@ -731,6 +739,9 @@ interface CategoryTreeListRow {
                               <button type="button" class="btn btn-ghost" (click)="editProduct(p)">
                                 Edit
                               </button>
+                              <button type="button" class="btn btn-ghost" (click)="openDuplicate(p)" [disabled]="!!dupTarget()">
+                                Duplicate
+                              </button>
                               <button type="button" class="btn btn-danger" (click)="confirmDeleteProduct(p)">
                                 Delete
                               </button>
@@ -864,6 +875,9 @@ interface CategoryTreeListRow {
                           <div class="row-actions">
                             <button type="button" class="btn btn-ghost" (click)="editProduct(p)">
                               Edit
+                            </button>
+                            <button type="button" class="btn btn-ghost" (click)="openDuplicate(p)" [disabled]="!!dupTarget()">
+                              Duplicate
                             </button>
                             <button type="button" class="btn btn-danger" (click)="confirmDeleteProduct(p)">
                               Delete
@@ -1163,6 +1177,68 @@ interface CategoryTreeListRow {
               [disabled]="deleteBusy()"
             >
               {{ deleteBusy() ? 'Deleting…' : 'Yes' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (dupTarget(); as p) {
+      <div class="modal-bg open" (click)="cancelDuplicate()">
+        <div class="modal modal-confirm modal-dup" (click)="$event.stopPropagation()" role="dialog" aria-labelledby="dupProductTitle">
+          <header>
+            <h2 id="dupProductTitle">Duplicate product</h2>
+            <button type="button" class="btn btn-ghost" (click)="cancelDuplicate()" [disabled]="dupBusy()" aria-label="Close">×</button>
+          </header>
+          <div class="body">
+            <p class="delete-copy">
+              Make a full copy of <strong>{{ p.name }}</strong>: details, categories, colours, pictures, sizes,
+              specifications, filters and its pricing calculator.
+            </p>
+            <fieldset class="dup-choice" [disabled]="dupBusy()">
+              <legend>Name of the copy</legend>
+              <label class="dup-opt">
+                <input type="radio" name="dupMode" value="same" [checked]="dupMode() === 'same'" (change)="dupMode.set('same')" />
+                <span>Same name <small>“{{ p.name }}”</small></span>
+              </label>
+              <label class="dup-opt">
+                <input type="radio" name="dupMode" value="new" [checked]="dupMode() === 'new'" (change)="setDupNew()" />
+                <span>Different name</span>
+              </label>
+              @if (dupMode() === 'new') {
+                <input
+                  id="dupName"
+                  class="dup-name"
+                  type="text"
+                  maxlength="120"
+                  placeholder="Type the new name"
+                  aria-label="Name of the copy"
+                  [ngModel]="dupName()"
+                  (ngModelChange)="dupName.set($event)"
+                  (keydown.enter)="executeDuplicate()"
+                />
+              }
+              <label class="dup-opt dup-hide">
+                <input type="checkbox" [checked]="dupHidden()" (change)="dupHidden.set($any($event.target).checked)" />
+                <span>Keep the copy hidden (Off) until I've edited it <small>Customers won't see it until you switch it Live.</small></span>
+              </label>
+            </fieldset>
+            @if (dupError()) {
+              <div class="alert alert-error">{{ dupError() }}</div>
+            }
+            @if (dupBusy()) {
+              <p class="field-hint" aria-live="polite">{{ dupStep() }}</p>
+            }
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" (click)="cancelDuplicate()" [disabled]="dupBusy()">Cancel</button>
+            <button
+              type="button"
+              class="btn btn-gold"
+              (click)="executeDuplicate()"
+              [disabled]="dupBusy() || (dupMode() === 'new' && !dupName().trim())"
+            >
+              {{ dupBusy() ? 'Duplicating…' : 'Duplicate' }}
             </button>
           </div>
         </div>
@@ -1765,6 +1841,21 @@ interface CategoryTreeListRow {
     .attr-opt-row input { margin: 0; }
     .modal-wide { max-width: 560px; }
     .modal-confirm { max-width: 420px; }
+    .modal-dup { max-width: 460px; }
+    .dup-choice { border: 0; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+    .dup-choice legend { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; margin-bottom: 6px; padding: 0; }
+    .modal-bg .modal-dup .dup-choice label.dup-opt {
+      display: flex; flex-direction: row; gap: 10px; align-items: flex-start; cursor: pointer; margin: 0;
+      font-size: 0.88rem; text-transform: none; letter-spacing: 0; font-weight: 600; white-space: normal;
+    }
+    .modal-bg .modal-dup .dup-choice label.dup-opt input {
+      margin: 3px 0 0; padding: 0; width: 16px; min-width: 16px; height: 16px; flex: none; accent-color: #3d4b37;
+    }
+    .modal-bg .modal-dup .dup-choice label.dup-opt small {
+      display: block; font-size: 0.76rem; opacity: 0.7; font-weight: 400; text-transform: none; letter-spacing: 0;
+    }
+    .modal-bg .modal-dup .dup-choice .dup-name { width: 100%; margin: 0 0 0 26px; max-width: calc(100% - 26px); }
+    .dup-hide { margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
     .delete-copy {
       margin: 0 0 8px;
       font-size: 0.92rem;
@@ -2033,6 +2124,16 @@ export class AdminPageComponent implements OnInit {
   readonly error = signal('');
   readonly toastMsg = signal('');
   readonly editor = signal<ProductEditorState | null>(null);
+  private readonly site = inject(SiteSettingsService);
+  private readonly pricing = inject(PricingService);
+  /** Duplicate dialog: the product being copied and the admin's choices. */
+  readonly dupTarget = signal<Product | null>(null);
+  readonly dupMode = signal<'same' | 'new'>('same');
+  readonly dupName = signal('');
+  readonly dupHidden = signal(true);
+  readonly dupBusy = signal(false);
+  readonly dupError = signal('');
+  readonly dupStep = signal('');
   readonly deleteTarget = signal<Product | null>(null);
   readonly deleteBusy = signal(false);
   readonly deleteError = signal('');
@@ -2636,6 +2737,141 @@ export class AdminPageComponent implements OnInit {
 
   openProduct(p: Product) {
     this.editProduct(p);
+  }
+
+  // ───────── Duplicate a product ─────────
+
+  openDuplicate(p: Product) {
+    if (this.dupBusy()) return;
+    this.dupMode.set('same');
+    this.dupName.set(`${p.name} (copy)`);
+    this.dupHidden.set(true);
+    this.dupError.set('');
+    this.dupStep.set('');
+    this.dupTarget.set(p);
+  }
+
+  setDupNew() {
+    this.dupMode.set('new');
+    setTimeout(() => {
+      const el = document.getElementById('dupName') as HTMLInputElement | null;
+      el?.focus();
+      el?.select();
+    });
+  }
+
+  cancelDuplicate() {
+    if (this.dupBusy()) return;
+    this.dupTarget.set(null);
+    this.dupError.set('');
+  }
+
+  /** The full record of a product (colours, pictures, sizes, attributes), hidden ones included. */
+  private async fullProduct(p: Product): Promise<Product> {
+    const fresh = await firstValueFrom(this.catalog.getProduct(p.id)).catch(() => null);
+    if (fresh?.id === p.id) return fresh;
+    // Hidden products are not served one by one: the admin export has their full record.
+    const exported = await firstValueFrom(this.catalog.getCatalogExport()).catch(() => [] as Product[]);
+    return exported.find((x) => x.id === p.id) || p;
+  }
+
+  async executeDuplicate() {
+    const p = this.dupTarget();
+    if (!p || this.dupBusy()) return;
+    const name = (this.dupMode() === 'new' ? this.dupName() : p.name).trim();
+    if (!name) {
+      this.dupError.set('Type a name for the copy.');
+      return;
+    }
+    this.dupBusy.set(true);
+    this.dupError.set('');
+    this.error.set('');
+    const warnings: string[] = [];
+    let created: Product | null = null;
+    try {
+      this.dupStep.set('Reading the product…');
+      await firstValueFrom(this.auth.ensureFreshAccessToken());
+      const src = await this.fullProduct(p);
+
+      // Slug and SKU must be unique: check against every product, live and hidden.
+      const everyone = [
+        ...this.products(),
+        ...this.drillProductList(),
+        ...(await firstValueFrom(this.catalog.getCatalogExport()).catch(() => [] as Product[])),
+      ];
+      const slugs = new Set(everyone.map((x) => (x.slug || '').toLowerCase()));
+      const skus = new Set(everyone.map((x) => (x.sku || '').toLowerCase()).filter(Boolean));
+      const baseSlug = this.dupMode() === 'new' && name !== p.name ? slugify(name) : `${src.slug}-copy`;
+      const slug = uniqueValue(baseSlug, slugs);
+      const sku = src.sku ? uniqueValue(`${src.sku}-COPY`, skus) : undefined;
+
+      this.dupStep.set('Creating the copy…');
+      const payload = buildDuplicatePayload(src, { name, slug, sku, sortOrder: (src.sortOrder ?? 0) + 1 });
+      created = await firstValueFrom(this.catalog.createProduct(payload));
+      if (!created?.id) throw new Error('The server did not return the new product.');
+      const newId = created.id;
+
+      // Filter ticks, colour tones, hidden swatches and "Show all" are kept per product id.
+      this.dupStep.set('Copying filters and colour settings…');
+      try {
+        const patch = copyProductSettings(await this.site.current(), src.id, newId);
+        if (patch) await this.site.update(patch);
+      } catch {
+        warnings.push('filter and colour settings');
+      }
+
+      // The pricing calculator (and the price customers see) follows the source product.
+      this.dupStep.set('Copying the pricing calculator…');
+      try {
+        await this.pricing.load();
+        const calc = this.pricing.forProduct(src.id);
+        if (calc) {
+          await this.pricing.saveProduct({
+            ...structuredClone(calc),
+            productId: newId,
+            slug: created.slug || slug,
+            productName: name,
+          });
+          const pub = this.pricing.publicPrices();
+          if (pub.hidden.includes(src.id) && !pub.hidden.includes(newId)) {
+            await this.pricing.setPublic({ hidden: [...pub.hidden, newId] });
+          }
+        }
+      } catch {
+        warnings.push('pricing calculator');
+      }
+
+      if (this.dupHidden()) {
+        this.dupStep.set('Hiding the copy…');
+        await this.saveProductActive({ ...created, name }, false);
+        created = { ...created, isActive: false };
+      }
+
+      const copy = created;
+      this.products.update((list) => (list.some((x) => x.id === copy.id) ? list : [...list, copy]));
+      this.dupTarget.set(null);
+      this.toast(
+        `Duplicated “${p.name}” as “${name}”${this.dupHidden() ? ' (hidden)' : ''}` +
+          (warnings.length ? ` — could not copy the ${warnings.join(' and ')}; set them in the copy` : ''),
+      );
+      this.loadCatalog();
+      if (this.drill()) this.reloadDrill();
+    } catch (err) {
+      const msg = (err as { error?: { message?: string | string[] }; message?: string })?.error?.message;
+      const text = Array.isArray(msg) ? msg.join(', ') : msg || (err as Error)?.message || '';
+      this.dupError.set(
+        created
+          ? `The copy was created but not finished (${text || 'unknown error'}). Check it in the list.`
+          : `Could not duplicate: ${text || 'the server refused the copy'}. Nothing was created.`,
+      );
+      if (created) {
+        this.loadCatalog();
+        if (this.drill()) this.reloadDrill();
+      }
+    } finally {
+      this.dupBusy.set(false);
+      this.dupStep.set('');
+    }
   }
 
   openCollectionModal(col?: Category) {
