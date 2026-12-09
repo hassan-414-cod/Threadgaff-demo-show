@@ -257,9 +257,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       'Save.',
     ],
     tips: [
-      'On a product that is already saved, the photos you add to a colour go up together in one batch: a new colour is first saved once, then all its photos upload, then the colour is saved once when its last photo is done. The line under “Web shoot” shows the progress (“Uploading Navy: 2 of 5 photos done…”, then “all 5 photos saved ✓”). Several colours can upload at the same time; each finishes on its own.',
+      'On a product that is already saved, the photos you add to a colour go up together in one batch: a new colour is first saved once, then all its photos upload, then the colour is saved once when its last photo is done. The line under “Web shoot” shows the progress (“Uploading Navy: 2 of 5 photos done…”, then “all 5 photos saved ✓”). Up to six photos go up at the same time, across all colours; each colour finishes on its own.',
+      'If the server is busy while a photo is still going up, it says “Server busy, sending again (try 2 of 3)”. The progress bar keeps its place instead of jumping back to 0%. A photo that has fully reached the server is never sent a second time: when the colour is saved, the app checks the server has it and sends it again only if it is really missing, so you never get the same photo twice.',
       'There is no time limit on uploads: a slow server is waited for. Only a real failure shows “Upload failed” with a Retry button. Pressing Save while photos are still going up waits for them first, so nothing is lost or sent twice.',
-      'A picture frame stays empty (light grey) until its own picture has arrived, so you never see another colour’s photo in the wrong place. Pictures cannot be added while the product is still loading.',
+      'While a product opens, the Save button says “Loading…”, each colour in the list says “Loading…” until its pictures are in, and every picture frame shows “Loading…” until its own picture has arrived, so you never see another colour’s photo in the wrong place. Pictures cannot be added while the product is still loading.',
       'On a new product the pictures are stored when you first press Save.',
       'Saving keeps you on the product; go back to the list yourself when you are done.',
     ],

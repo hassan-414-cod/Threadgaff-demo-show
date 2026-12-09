@@ -38,6 +38,13 @@ import { VariantFiltersService } from '../../core/services/variant-filters.servi
 import { ColourTonesService } from '../../core/services/colour-tones.service';
 import { MAX_EXTRA_TONES, cleanTones, normTone, toneBackground } from '../../core/utils/colour-tones';
 
+/** The photo reached the server, but its answer got lost: it is checked, not sent again. */
+class MaybeStoredError extends Error {
+  constructor() {
+    super('The server got the photo but did not answer; checking it was stored…');
+  }
+}
+
 /** An image slot's upload: `progress` is 0–100 of the bytes sent. */
 interface UploadSlotState {
   /** waiting = stored on the server, its copy is put in place when the colour's last photo is done */
@@ -60,6 +67,8 @@ interface ColourBatch {
     colorId: string;
     meta: { role: string; angle: string; sortOrder: number };
     prior: Set<string>;
+    /** the answer got lost after the photo arrived: if the server does not have it, it is sent again */
+    verify?: boolean;
     dataUrl: string;
   }>;
   /** the one-time save of a new colour, before its photos */
@@ -922,7 +931,7 @@ const DEFAULT_BRAND_NAMES = [
                     >
                       @if (slotSrc(focusedColor(), i, v)) {
                         @for (s of [shown(slotSrc(focusedColor(), i, v))]; track s) {
-                          <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" [alt]="v.label" loading="lazy" decoding="async" />
+                          <img class="pic" (load)="$any($event.target).classList.add('ok')" (error)="$any($event.target).classList.add('ok')" [src]="s" [alt]="v.label" loading="lazy" decoding="async" />
                         }
                       } @else {
                         <span class="thumb-empty">No image</span>
@@ -1221,7 +1230,7 @@ const DEFAULT_BRAND_NAMES = [
                         <div class="angle-slot web-shot" [class.is-main]="gi === 0">
                           <span class="slot-tag">{{ gi === 0 ? 'Main image' : 'Photo ' + (gi + 1) }}</span>
                           @for (s of [shown(g.url)]; track s) {
-                            <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
+                            <img class="pic" (load)="$any($event.target).classList.add('ok')" (error)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
                           }
                           <div class="slot-actions">
                             @if (gi > 0) {
@@ -1243,7 +1252,7 @@ const DEFAULT_BRAND_NAMES = [
                               @if (u.status === 'waiting') {
                                 Uploaded ✓ waiting for the rest of this colour
                               } @else if (u.status === 'uploading') {
-                                {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
+                                {{ u.message ? u.message : u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                                 <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                               } @else {
                                 Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1253,7 +1262,11 @@ const DEFAULT_BRAND_NAMES = [
                           }
                         </div>
                       } @empty {
-                        <p class="fn">No web shoot photos on this colour yet.</p>
+                        @if (isColourLoading(c)) {
+                          <p class="fn loading-note"><span class="load-dot" aria-hidden="true"></span>Loading this colour’s photos…</p>
+                        } @else {
+                          <p class="fn">No web shoot photos on this colour yet.</p>
+                        }
                       }
                     </div>
                     <div class="section-tools">
@@ -1272,6 +1285,9 @@ const DEFAULT_BRAND_NAMES = [
                     <div class="ui-card-h tight angles-head">
                       <h2 class="side-h">Angles ({{ c.views.length }})</h2>
                     </div>
+                    @if (isColourLoading(c)) {
+                      <p class="fn loading-note"><span class="load-dot" aria-hidden="true"></span>Loading this colour’s angles…</p>
+                    }
                     <p class="fn angles-note">
                       The angles of this colour for the <strong>Custom Designer</strong> preview only; the products page
                       does not show them. The first one is shown first; photos you add after it are extra views only.
@@ -1291,7 +1307,7 @@ const DEFAULT_BRAND_NAMES = [
                           />
                           @if (slotSrc(c, vi, v)) {
                             @for (s of [shown(slotSrc(c, vi, v))]; track s) {
-                              <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
+                              <img class="pic" (load)="$any($event.target).classList.add('ok')" (error)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
                             }
                           } @else {
                             <div class="thumb-placeholder tall">Upload an angle image</div>
@@ -1316,7 +1332,7 @@ const DEFAULT_BRAND_NAMES = [
                               @if (u.status === 'waiting') {
                                 Uploaded ✓ waiting for the rest of this colour
                               } @else if (u.status === 'uploading') {
-                                {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
+                                {{ u.message ? u.message : u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                                 <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                               } @else {
                                 Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1366,6 +1382,9 @@ const DEFAULT_BRAND_NAMES = [
                           <strong>{{ c.name || 'Untitled' }}</strong>
                           <span>{{ normalizeHexInput(c.hex) ? normalizedHex(c.hex) : 'No colour' }}{{ c.tones.length ? ' + ' + c.tones.length + ' more' : '' }}</span>
                         </span>
+                        @if (isColourLoading(c)) {
+                          <span class="mini-load"><span class="load-dot" aria-hidden="true"></span>Loading…</span>
+                        }
                       </button>
                     } @empty {
                       <p class="fn">No colours yet.</p>
@@ -1383,7 +1402,7 @@ const DEFAULT_BRAND_NAMES = [
                     <div class="swatch-full" [class.is-empty]="!fc.cardImage">
                       @if (fc.cardImage) {
                         @for (s of [shown(fc.cardImage)]; track s) {
-                          <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" [alt]="(fc.name || 'Variant') + ' card image'" loading="lazy" decoding="async" />
+                          <img class="pic" (load)="$any($event.target).classList.add('ok')" (error)="$any($event.target).classList.add('ok')" [src]="s" [alt]="(fc.name || 'Variant') + ' card image'" loading="lazy" decoding="async" />
                         }
                       } @else {
                         <span>No colour image yet. The first model photo is used.</span>
@@ -1408,7 +1427,7 @@ const DEFAULT_BRAND_NAMES = [
                         @if (u.status === 'waiting') {
                                 Uploaded ✓ waiting for the rest of this colour
                               } @else if (u.status === 'uploading') {
-                          {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
+                          {{ u.message ? u.message : u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                           <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                         } @else {
                           Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1428,7 +1447,7 @@ const DEFAULT_BRAND_NAMES = [
                             (click)="pickVariantImage(o.url)"
                           >
                             @for (s of [shown(o.url)]; track s) {
-                              <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" [alt]="o.label" loading="lazy" decoding="async" />
+                              <img class="pic" (load)="$any($event.target).classList.add('ok')" (error)="$any($event.target).classList.add('ok')" [src]="s" [alt]="o.label" loading="lazy" decoding="async" />
                             }
                           </button>
                         }
@@ -1470,7 +1489,7 @@ const DEFAULT_BRAND_NAMES = [
                     />
                     @if (v.src) {
                       @for (s of [shown(v.src)]; track s) {
-                        <img class="pic" (load)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
+                        <img class="pic" (load)="$any($event.target).classList.add('ok')" (error)="$any($event.target).classList.add('ok')" [src]="s" alt="" loading="lazy" decoding="async" />
                       }
                     } @else {
                       <div class="thumb-placeholder tall">Upload an angle image</div>
@@ -1495,7 +1514,7 @@ const DEFAULT_BRAND_NAMES = [
                         @if (u.status === 'waiting') {
                                 Uploaded ✓ waiting for the rest of this colour
                               } @else if (u.status === 'uploading') {
-                          {{ u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
+                          {{ u.message ? u.message : u.progress && u.progress < 100 ? 'Uploading ' + u.progress + '%' : u.progress === 100 ? 'Sent ✓ the server is storing it…' : 'Waiting to upload…' }}
                           <span class="slot-bar"><i [style.width.%]="u.progress || 4"></i></span>
                         } @else {
                           Upload failed{{ u.message ? ': ' + u.message : '' }}
@@ -1701,6 +1720,18 @@ const DEFAULT_BRAND_NAMES = [
     /* A picture frame starts empty (soft grey) until its own picture has arrived: never the previous colour's. */
     img.pic { background: #ebe8e1; animation: picWait 1.4s ease-in-out infinite; }
     img.pic.ok { background: transparent; animation: none; }
+    /* an empty frame says what it is doing */
+    *:has(> img.pic:not(.ok):not([src=''])) { position: relative; }
+    *:has(> img.pic:not(.ok):not([src='']))::after {
+      content: 'Loading…'; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      font-size: 0.75rem; font-weight: 600; color: #6b7466; pointer-events: none;
+    }
+    .loading-note { display: flex; align-items: center; gap: 8px; color: #3d4b37; font-weight: 600; }
+    .mini-load {
+      display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+      font-size: 0.7rem; font-weight: 600; color: #3d4b37;
+    }
+    .mini-load .load-dot { width: 7px; height: 7px; }
     .batch-line {
       margin: 6px 0 10px; padding: 8px 12px; border-radius: 8px;
       background: #eef2ea; color: #3d4b37; font-size: 0.82rem; font-weight: 600;
@@ -2340,6 +2371,11 @@ export class AdminProductEditorComponent implements OnChanges {
   private slowLoadTimer?: ReturnType<typeof setTimeout>;
   /** What the step-by-step product load is doing now ('' when done). */
   readonly loadStage = signal('');
+  /** Colours whose pictures have not arrived yet while a product opens. */
+  readonly loadingRows = signal(new Set<ColorFormRow>());
+  isColourLoading(c: ColorFormRow | null | undefined): boolean {
+    return !!c && this.loadingRows().has(c);
+  }
   /** The product could not be loaded: Save stays locked and "Try again" shows. */
   readonly loadFailed = signal(false);
   private loadSeq = 0;
@@ -2351,7 +2387,8 @@ export class AdminProductEditorComponent implements OnChanges {
   /** Upload progress per image slot ("colourIndex:role:sortOrder"); -1 = product-level images. */
   readonly uploadState = signal<Record<string, UploadSlotState>>({});
   /** Up to three uploads at a time; the same slot is never sent twice at once. */
-  private readonly gate = new UploadGate(3);
+  // photos go up side by side: six at once (the browser's own limit per server)
+  private readonly gate = new UploadGate(6);
   /** Upload batches, one per colour (see the upload sequence). */
   private readonly batches = new Map<ColorFormRow, ColourBatch>();
   /** The line under a colour's photos while its batch runs, by colour id. */
@@ -3647,7 +3684,7 @@ export class AdminProductEditorComponent implements OnChanges {
   private setProgress(key: string, progress: number) {
     const cur = this.uploadState()[key];
     if (!cur || cur.status !== 'uploading' || cur.progress === progress) return;
-    this.setUpload(key, { status: 'uploading', progress });
+    this.setUpload(key, { status: 'uploading', progress, message: cur.message });
   }
 
   /**
@@ -3752,16 +3789,21 @@ export class AdminProductEditorComponent implements OnChanges {
     file: File,
     meta: { role: string; angle: string; sortOrder: number; productColorId?: string; altText?: string },
     onProgress?: (percent: number) => void,
+    onRetry?: (attempt: number) => void,
   ): Promise<unknown> {
     let last: unknown;
+    let best = 0; // the bar never goes backwards
     for (let attempt = 1; attempt <= 3; attempt++) {
+      let arrived = false;
       try {
         return await firstValueFrom(
           this.auth.ensureFreshAccessToken().pipe(
             switchMap(() => this.catalog.uploadProductImageEvents(productId, file, meta)),
             tap((ev) => {
               if (ev.type === HttpEventType.UploadProgress && ev.total) {
-                onProgress?.(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+                if (ev.loaded >= ev.total) arrived = true;
+                const p = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+                if (p > best) onProgress?.((best = p));
               }
             }),
 
@@ -3771,9 +3813,13 @@ export class AdminProductEditorComponent implements OnChanges {
         );
       } catch (err) {
         last = err;
-        if (!this.isTransient(err) || attempt === 3) break;
-        onProgress?.(0);
-        await new Promise((r) => setTimeout(r, 900 * attempt));
+        if (!this.isTransient(err)) break;
+        // The whole photo had reached the server before it stumbled: it is probably stored already.
+        // Sending it again could store it twice, so the colour's save step checks instead.
+        if (arrived) throw new MaybeStoredError();
+        if (attempt === 3) break;
+        onRetry?.(attempt + 1);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
     }
     throw last;
@@ -3812,13 +3858,14 @@ export class AdminProductEditorComponent implements OnChanges {
     file: File,
     meta: { role: string; angle: string; sortOrder: number; productColorId?: string; altText?: string },
     onProgress?: (percent: number) => void,
+    onRetry?: (attempt: number) => void,
   ): Promise<unknown> {
     const steps: Array<[number, number] | null> = [null, [3000, 0.95], [2200, 0.92], [1600, 0.9]];
     let last: unknown;
     for (const step of steps) {
       try {
         const f = step ? await this.shrinkImage(file, step[0], step[1]) : file;
-        return await this.uploadWithRetry(productId, f, meta, onProgress);
+        return await this.uploadWithRetry(productId, f, meta, onProgress, onRetry);
       } catch (err) {
         last = err;
         if ((err as { status?: number })?.status !== 413) throw err;
@@ -3903,20 +3950,39 @@ export class AdminProductEditorComponent implements OnChanges {
         fresh = await this.fetchProduct(productId);
         if (!fresh && attempt < 3) await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
+      const resend: typeof b.lookups = [];
       if (fresh) {
         this.rememberImageIds(fresh);
         for (const l of b.lookups) {
           const ci = this.colors.indexOf(b.row);
           if (ci < 0) break;
-          this.applyUploadedColorImage(fresh, ci, l.colorId, l.meta, l.prior, l.dataUrl);
-          this.setUpload(this.uploadKey(ci, l.meta.role, l.meta.sortOrder), null);
+          const placed = this.applyUploadedColorImage(fresh, ci, l.colorId, l.meta, l.prior, l.dataUrl);
+          // only a photo the server really does not have is sent again (no duplicates)
+          if (!placed && l.verify && this.slotHolds(ci, l.meta.role, l.meta.sortOrder, l.dataUrl)) resend.push(l);
+          else this.setUpload(this.uploadKey(ci, l.meta.role, l.meta.sortOrder), null);
         }
       } else {
-        // the photos are stored; only showing the server copies failed: they appear when the product is opened again
         for (const l of b.lookups) {
           const ci = this.colors.indexOf(b.row);
-          if (ci >= 0) this.setUpload(this.uploadKey(ci, l.meta.role, l.meta.sortOrder), null);
+          if (ci < 0) continue;
+          const key = this.uploadKey(ci, l.meta.role, l.meta.sortOrder);
+          if (l.verify) {
+            // could not check: Retry is left to you rather than risking a second copy
+            b.failed++;
+            this.setUpload(key, { status: 'failed', message: 'Could not check it was stored. Open the product again, or Retry' });
+          } else {
+            // stored; the server copies appear when the product is opened again
+            this.setUpload(key, null);
+          }
         }
+      }
+      if (resend.length) {
+        b.total -= resend.length;
+        for (const l of resend) {
+          const ci = this.colors.indexOf(b.row);
+          if (ci >= 0) void this.persistColorImageNow(ci, l.dataUrl, l.meta);
+        }
+        if (!b.total) return;
       }
     }
     const ok = b.total - b.failed;
@@ -3972,9 +4038,29 @@ export class AdminProductEditorComponent implements OnChanges {
         if (!colorId) throw new Error('This colour could not be saved first. Press Save, then Retry.');
         const prior = new Set(this.knownImageIds);
         const file = this.dataUrlToFile(dataUrl, `${meta.role}-${meta.angle}.jpg`);
-        const body = await this.uploadAdaptive(productId, file, { ...meta, productColorId: colorId }, (p) =>
-          this.setProgress(keyNow(), p),
-        );
+        let body: unknown;
+        try {
+          body = await this.uploadAdaptive(
+            productId,
+            file,
+            { ...meta, productColorId: colorId },
+            (p) => this.setProgress(keyNow(), p),
+            (attempt) => {
+              const cur = this.uploadState()[keyNow()];
+              this.setUpload(keyNow(), {
+                status: 'uploading',
+                progress: cur?.progress,
+                message: `Server busy, sending again (try ${attempt} of 3)…`,
+              });
+            },
+          );
+        } catch (err) {
+          if (!(err instanceof MaybeStoredError)) throw err;
+          // arrived, but the answer got lost: checked in the colour's save step, never sent twice
+          batch.lookups.push({ colorId, meta, prior, dataUrl, verify: true });
+          this.setUpload(keyNow(), { status: 'waiting' });
+          return;
+        }
         const at = this.colors.indexOf(row);
         const answer = this.readUploadAnswer(body);
         let placed = false;
@@ -4505,6 +4591,8 @@ export class AdminProductEditorComponent implements OnChanges {
 
   /** Text of the Save button: says what it is doing (finishing uploads, uploading images…). */
   saveLabel(): string {
+    // while a product is opening, the button is waiting for it, not saving anything
+    if (this.loadStage()) return 'Loading…';
     if (!this.busy()) return 'Save changes';
     return this.form.name.trim() ? this.saveNote() || 'Saving…' : 'Loading…';
   }
@@ -4647,12 +4735,14 @@ export class AdminProductEditorComponent implements OnChanges {
       }
       this.defaultAngles = this.defaultAngles.map((v) => ({ ...v, src: '' }));
       previewPictures = new Map(this.colors.map((c) => [c.id, { cardImage: c.cardImage, webShoot: c.webShoot, views: c.views }]));
+      this.loadingRows.set(new Set(this.colors));
       this.loadStage.set(`Details shown. Loading the pictures of ${this.colors.length || 'the'} colour${this.colors.length === 1 ? '' : 's'}…`);
     } else {
       this.loadStage.set('Loading the product…');
     }
 
     const finish = () => {
+      this.loadingRows.set(new Set());
       clearTimeout(this.slowLoadTimer);
       this.slowLoad.set(false);
       this.loadStage.set('');
@@ -4673,6 +4763,7 @@ export class AdminProductEditorComponent implements OnChanges {
 
         // 3. fill in the colours one by one (each shows what it had in the preview until its turn)
         const rows = this.colors;
+        this.loadingRows.set(new Set(rows));
         const full = rows.map((c) => ({ cardImage: c.cardImage, webShoot: c.webShoot, views: c.views }));
         rows.forEach((c) => {
           const before = previewPictures.get(c.id);
@@ -4688,6 +4779,11 @@ export class AdminProductEditorComponent implements OnChanges {
             return;
           }
           Object.assign(rows[i], full[i]);
+          this.loadingRows.update((s) => {
+            const next = new Set(s);
+            next.delete(rows[i]);
+            return next;
+          });
           this.loadStage.set(`Loaded colour ${i + 1} of ${rows.length}: ${rows[i].name || 'unnamed'}`);
           i++;
           setTimeout(step, 220);
@@ -4700,6 +4796,7 @@ export class AdminProductEditorComponent implements OnChanges {
         this.slowLoad.set(false);
         this.loadStage.set('');
         this.busy.set(false);
+        this.loadingRows.set(new Set());
         // Save stays locked: what is on screen is not the whole product
         this.productLoadInFlight = true;
         this.loadFailed.set(true);
