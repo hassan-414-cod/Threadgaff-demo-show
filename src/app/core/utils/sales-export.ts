@@ -16,7 +16,7 @@ export interface ExportFile {
 }
 
 export interface ExportDoc {
-  kind: 'Quotation' | 'Invoice' | 'Order';
+  kind: 'Inquiry' | 'Quotation' | 'Invoice' | 'Order';
   number: string;
   createdAt: string;
   status: string;
@@ -170,14 +170,14 @@ function docBody(d: ExportDoc, withImages = false): string {
     .join('');
   return `<div class="top"><div><div class="brand">THREADGAFF</div><div>Custom apparel manufacturing</div></div>
 <div style="text-align:right"><h1>${esc(d.kind.toUpperCase())}</h1><div><b>${esc(d.number)}</b></div><div>${esc(fmtDate(d.createdAt))}</div></div></div>
-<p><b>Bill to</b><br>${esc(c.name)}${c.company ? '<br>' + esc(c.company) : ''}${c.email ? '<br>' + esc(c.email) : ''}${c.phone ? '<br>' + esc(c.phone) : ''}</p>
+<p><b>${d.kind === 'Inquiry' ? 'Customer' : 'Bill to'}</b><br>${esc(c.name)}${c.company ? '<br>' + esc(c.company) : ''}${c.email ? '<br>' + esc(c.email) : ''}${c.phone ? '<br>' + esc(c.phone) : ''}</p>
 ${d.enquiryRef ? `<p>Inquiry ref: <b>${esc(d.enquiryRef)}</b></p>` : ''}<p>Status: <b>${esc(d.status)}</b></p>
 ${d.meta.map(([k, v]) => `<p>${esc(k)}: <b>${esc(v)}</b></p>`).join('')}
-<table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
+${d.items.length ? `<table><thead><tr><th>Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
 <div class="tot"><div><span>Subtotal</span><span>${money(d.subtotal, d.currency)}</span></div>
 <div><span>Discount</span><span>− ${money(d.discount, d.currency)}</span></div>
 <div><span>Tax (${d.taxPct}%)</span><span>${money(d.tax, d.currency)}</span></div>
-<div class="g"><span>Total</span><span>${money(d.total, d.currency)}</span></div></div>
+<div class="g"><span>Total</span><span>${money(d.total, d.currency)}</span></div></div>` : ''}
 ${d.notes ? `<div class="notes"><b>Notes / terms</b><br>${esc(d.notes)}</div>` : ''}${filesHtml(d, withImages)}`;
 }
 
@@ -407,7 +407,7 @@ export function docToPdf(d: ExportDoc): Blob {
 
   // parties and meta
   const c = d.customer;
-  p.text('BILL TO', L, p.y, 8, true, '0.4 0.4 0.38');
+  p.text(d.kind === 'Inquiry' ? 'CUSTOMER' : 'BILL TO', L, p.y, 8, true, '0.4 0.4 0.38');
   p.y -= 13;
   for (const line of [c.name, c.company, c.email, c.phone].filter(Boolean)) {
     p.text(line, L, p.y, 10, line === c.name);
@@ -429,7 +429,8 @@ export function docToPdf(d: ExportDoc): Blob {
   }
   p.y -= 10;
 
-  // table
+  // table and totals (an inquiry sent without prices has no lines)
+  if (d.items.length) {
   const qtyR = R - 170;
   const unitR = R - 85;
   const descW = qtyR - 56 - L - 8;
@@ -474,6 +475,7 @@ export function docToPdf(d: ExportDoc): Blob {
   p.hline(tl, R, p.y + 9, 1.2, GREEN);
   p.y -= 4;
   totalRow('Total', money(d.total, d.currency), true);
+  }
 
   if (d.notes) {
     p.y -= 14;

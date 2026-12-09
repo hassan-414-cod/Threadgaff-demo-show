@@ -436,14 +436,20 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     chapter: 'Sales',
     title: 'Inquiries: quote requests from customers',
     summary:
-      'Every quotation request sent from the website arrives here with the customer’s details, the design, quantities, logo files and notes.',
+      'Every quotation request sent from the website arrives here with the customer’s details, everything they checked out with (garment, colour, decoration, sizes, placements), the prices they saw, their logo and their notes.',
     steps: [
       'Click Sales › Inquiries. The number next to it shows how many there are.',
-      'Open an inquiry to read the request, see the logo and design files, and download them.',
+      'Open an inquiry. “Order and prices” lists what the customer chose and the quantity, unit price, subtotal, VAT and total they saw at checkout. Their logo is shown as a picture, with a Download button.',
+      'Use Export to print it, or save it as PDF, Word or CSV. The export includes the order lines, prices, logo and pictures.',
       'Set its status as you work on it and add internal notes.',
-      'Click “Create quotation” to turn it into a quotation.',
+      'Click “Generate quotation”: the quotation starts with the same quantity, unit price, VAT and currency as the checkout. Check it, then Save. The finished quotation opens straight away, ready to print, export or invoice.',
+      'Or click “Upload quotation file” to use a quotation you made elsewhere (PDF, Word, Excel or picture, up to 25 MB). It is saved on the Quotations page, linked to this inquiry.',
     ],
-    keywords: ['enquiry', 'enquiries', 'request', 'quote request', 'leads', 'customer message', 'logo files'],
+    tips: [
+      'Older inquiries sent before prices were recorded fall back to the catalogue price; the line shows where its price came from.',
+      'Uploaded quotation files are kept in this browser. Keep a copy, or upload again on another computer.',
+    ],
+    keywords: ['enquiry', 'enquiries', 'request', 'quote request', 'leads', 'customer message', 'logo files', 'print inquiry', 'export inquiry', 'pdf', 'word', 'checkout prices', 'vat', 'generate quotation', 'upload quotation'],
     open: { view: 'enquiries', label: 'Open Inquiries' },
   },
   {
@@ -452,12 +458,14 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     title: 'Quotation → invoice → order',
     summary: 'Sales follow one chain: a quotation becomes an invoice, and a paid invoice becomes an order.',
     steps: [
-      'Quotations: fill the line items, discount, tax %, “Valid until” and notes/terms. “Save draft” or “Save as sent”.',
+      'Quotations: fill the line items, discount, tax %, “Valid until” and notes/terms. “Save draft” or “Save as sent”. The saved quotation opens at once.',
+      'To use your own quotation document, click “⤒ Upload quotation” (or “Upload file” inside the form). Line items are optional then; quotations with a file show 📎 in the list, and Open / Download in the quotation, its invoice and its order.',
+      'Click any quotation in the list to see it, print it or export it as PDF, Word or CSV.',
       'When the customer accepts, click “Create invoice”.',
       'Invoices: “Mark paid” when the money arrives (“Mark unpaid” to undo).',
       'Click “Create order” to start production. Orders shows the open ones.',
     ],
-    keywords: ['quotation', 'quote', 'invoice', 'order', 'paid', 'unpaid', 'discount', 'tax', 'line items', 'production'],
+    keywords: ['quotation', 'quote', 'invoice', 'order', 'paid', 'unpaid', 'discount', 'tax', 'line items', 'production', 'upload quotation', 'quotation file', 'attach'],
     open: { view: 'quotations', label: 'Open Quotations' },
   },
   {

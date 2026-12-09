@@ -642,6 +642,30 @@ export class QuotePageComponent {
     if (gone?.role === 'logo') this.designUpload.setLogo(null);
   }
 
+  /** Quantity, unit price, VAT and totals from checkout (null when the request did not come with prices). */
+  private checkoutPricing(): Record<string, unknown> | undefined {
+    const q = this.route.snapshot.queryParamMap;
+    const num = (key: string) => {
+      const n = Number(q.get(key));
+      return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : undefined;
+    };
+    const qty = num('qty');
+    const unitPrice = num('unitPrice');
+    if (!qty && !unitPrice) return undefined;
+    const currency = (q.get('currency') || 'GBP').toUpperCase().slice(0, 3);
+    return {
+      currency,
+      qty,
+      unitPrice,
+      addonsPerUnit: num('addons'),
+      subtotal: num('estTotal'),
+      vatRate: num('vatRate'),
+      vat: num('vat'),
+      totalInc: num('totalInc'),
+      sample: q.get('sample') === '1' || undefined,
+    };
+  }
+
   /**
    * What the admin is told about the request, with everything in full: the message (the server keeps at most 5000
    * characters of it), the notes, the product and its picture, the logo (and whether it was sent smaller).
@@ -666,6 +690,8 @@ export class QuotePageComponent {
             }
           : undefined,
       spec: this.specRows().map((r) => ({ label: r.label, value: r.value.slice(0, 600) })),
+      // The prices the customer saw at checkout, as numbers, so the admin's quotation starts from exactly these.
+      pricing: this.checkoutPricing(),
       sizes: clip(q.get('size'), 200),
       message: fullMessage.slice(0, 20000),
       notes: {

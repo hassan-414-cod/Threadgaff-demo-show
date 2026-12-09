@@ -36,6 +36,7 @@ import {
   isImageAttachment,
   openAttachment,
   roleLabel,
+  safeName,
   sizeLabel,
   unpackAttachments,
   unpackDetails,
@@ -47,11 +48,19 @@ import {
   Party,
   Quotation,
   QuotationStatus,
+  QuoteFileInfo,
   SalesDeskStore,
   SalesOrder,
   OrderStage,
   docTotals,
 } from '../../core/services/sales-desk.store';
+import {
+  QUOTE_FILE_ACCEPT,
+  QUOTE_FILE_MAX,
+  deleteQuoteFile,
+  getQuoteFile,
+  saveQuoteFile,
+} from '../../core/utils/quote-files';
 
 import { PlacementPictureComponent } from '../../shared/placement-picture.component';
 
@@ -70,6 +79,27 @@ interface QuoteForm {
   currency: string;
   notes: string;
   validUntil: string;
+  /** The quotation file: as stored (editing) or just picked. */
+  file: QuoteFileInfo | null;
+  /** The bytes of a newly picked file, saved with the quotation. */
+  fileBlob: Blob | null;
+  /** True when the stored file was replaced or removed in this form. */
+  fileChanged: boolean;
+  /** True when the lines, VAT and currency were taken from the customer's checkout. */
+  fromCheckout: boolean;
+}
+
+/** The prices the customer saw at checkout (all optional: older inquiries have none). */
+interface CheckoutPricing {
+  currency: string;
+  qty?: number;
+  unitPrice?: number;
+  addonsPerUnit?: number;
+  subtotal?: number;
+  vatRate?: number;
+  vat?: number;
+  totalInc?: number;
+  sample?: boolean;
 }
 
 const STAGES: Array<{ key: OrderStage; label: string }> = [
@@ -88,6 +118,11 @@ interface EnquiryView {
   /** A sentence about the logo (its name, size, and whether it was sent smaller). */
   logo: string;
   fullMessage: string;
+  /** The catalogue product the customer checked out with. */
+  productId: string;
+  /** Every line of the checkout summary (garment, colour, decoration, quantity, prices…). */
+  spec: Array<{ label: string; value: string }>;
+  pricing: CheckoutPricing | null;
 }
 
 @Component({
@@ -125,11 +160,16 @@ interface EnquiryView {
             <option value="print">Print</option>
           </select>
           @if (section() === 'quotations') {
+            <button type="button" class="btn" (click)="uploadQuoteFor(null)" title="Use a quotation file you made elsewhere (PDF, Word, picture…)">
+              ⤒ Upload quotation
+            </button>
             <button type="button" class="btn btn-dark" (click)="openQuoteForm(null)">
               + New quotation
             </button>
           }
         </div>
+        <!-- one file picker for every "Upload quotation" button -->
+        <input #quoteFileInput type="file" hidden [accept]="quoteFileAccept" (change)="onQuoteFile($event)" />
       </header>
 
       <nav class="sd-flow" aria-label="Sales pipeline">
@@ -250,7 +290,7 @@ interface EnquiryView {
           </div>
           @if (!filteredQuotations().length) {
             <div class="empty">
-              No quotations yet. Open an inquiry and choose “Create quotation”, or start a blank one.
+              No quotations yet. Open an inquiry and choose “Generate quotation” or “Upload quotation file”, or start a blank one here.
             </div>
           } @else {
             <div class="table-wrap">
@@ -271,7 +311,7 @@ interface EnquiryView {
                   @for (q of filteredQuotations(); track q.id) {
                     <tr class="row-click" [class.picked]="isPicked(q.id)" (click)="openDoc('quotation', q.id)">
                       <td class="pick" (click)="$event.stopPropagation()"><input type="checkbox" [attr.aria-label]="'Select ' + q.number" [checked]="isPicked(q.id)" (change)="togglePick(q.id)" /></td>
-                      <td><b>{{ q.number }}</b><small>{{ fmt(q.createdAt) }}</small></td>
+                      <td><b>{{ q.number }}</b>@if (q.file) { <span class="pill" [title]="'Uploaded file: ' + q.file.name">📎 file</span> }<small>{{ fmt(q.createdAt) }}</small></td>
                       <td>{{ q.customer.name }}<small>{{ q.customer.company || q.customer.email }}</small></td>
                       <td>{{ q.enquiryRef || '—' }}</td>
                       <td>{{ q.validUntil || '—' }}</td>
@@ -532,10 +572,43 @@ interface EnquiryView {
                 </div>
               </section>
             }
-            @if (d.logo) {
+            @if (d.spec.length || d.pricing) {
+              <section>
+                <h3>Order and prices <small class="muted">(as the customer checked out)</small></h3>
+                @if (d.spec.length) {
+                  <dl>
+                    @for (s of d.spec; track $index) {
+                      <dt>{{ s.label }}</dt><dd>{{ s.value }}</dd>
+                    }
+                  </dl>
+                }
+                @if (d.pricing; as pr) {
+                  <div class="totals checkout-totals">
+                    @if (pr.qty) { <div><span>Quantity</span><b>{{ pr.qty }} units</b></div> }
+                    @if (pr.unitPrice) { <div><span>Unit price (ex VAT)</span><b>{{ money(pr.unitPrice, pr.currency) }}</b></div> }
+                    @if (pr.addonsPerUnit) { <div><span>of which add-ons / unit</span><b>{{ money(pr.addonsPerUnit, pr.currency) }}</b></div> }
+                    @if (pr.subtotal) { <div><span>Subtotal (ex VAT)</span><b>{{ money(pr.subtotal, pr.currency) }}</b></div> }
+                    @if (pr.vat) { <div><span>VAT{{ pr.vatRate ? ' (' + pr.vatRate + '%)' : '' }}</span><b>{{ money(pr.vat, pr.currency) }}</b></div> }
+                    @if (pr.totalInc) { <div class="grand"><span>Total incl. VAT</span><b>{{ money(pr.totalInc, pr.currency) }}</b></div> }
+                    @if (pr.sample) { <div><span>Sample</span><b>Requested</b></div> }
+                  </div>
+                }
+              </section>
+            }
+            @if (d.logo || logoOf(e.id)) {
               <section>
                 <h3>Logo</h3>
-                <p class="logo-line">{{ d.logo }}</p>
+                @if (logoOf(e.id); as lg) {
+                  <div class="logo-box">
+                    @if (isImg(lg)) {
+                      <img [src]="lg.dataUrl" [alt]="lg.name" />
+                    } @else {
+                      <span class="att-ext">{{ ext(lg.name) }}</span>
+                    }
+                    <button type="button" class="btn btn-sm" (click)="downloadFile(lg)">Download logo</button>
+                  </div>
+                }
+                @if (d.logo) { <p class="logo-line">{{ d.logo }}</p> }
               </section>
             }
             @if (d.notes.length) {
@@ -643,7 +716,8 @@ interface EnquiryView {
             <option value="csv">CSV</option>
           </select>
           <a class="btn" [href]="'mailto:' + e.email + '?subject=' + encode('Re: ' + e.ref)">Reply by email</a>
-          <button type="button" class="btn btn-dark" (click)="openQuoteForm(e)">Create quotation</button>
+          <button type="button" class="btn" (click)="uploadQuoteFor(e)" title="Use a quotation file you made elsewhere (PDF, Word, picture…)">Upload quotation file</button>
+          <button type="button" class="btn btn-dark" (click)="openQuoteForm(e)">Generate quotation</button>
         </footer>
       </aside>
     }
@@ -674,6 +748,24 @@ interface EnquiryView {
                 </button>
               }
             </div>
+          }
+          <div class="quote-file" aria-label="Quotation file">
+            <b>Quotation file <small class="muted">(optional: a PDF, Word file or picture you made elsewhere)</small></b>
+            @if (f.file) {
+              <span class="file-chip static"><i>{{ ext(f.file.name) }}</i>{{ f.file.name }} · {{ size(f.file.size) }}</span>
+              <button type="button" class="btn btn-sm" (click)="chooseQuoteFile()">Replace</button>
+              <button type="button" class="btn btn-sm" (click)="removeFormFile(f)">Remove</button>
+            } @else {
+              <button type="button" class="btn btn-sm" (click)="chooseQuoteFile()">⤒ Upload file</button>
+            }
+            @if (f.file && !hasLines(f)) {
+              <small class="muted">No line items needed: the quotation is the file. Add a line with the total if you want it counted in the lists.</small>
+            }
+          </div>
+          @if (f.fromCheckout) {
+            <p class="checkout-note">
+              Started from what the customer checked out with{{ f.enquiry ? ' (' + f.enquiry.ref + ')' : '' }}: the same quantity, unit price{{ f.taxPct ? ', VAT ' + f.taxPct + '%' : '' }} and currency. Change anything before you save.
+            </p>
           }
           <h3>Line items</h3>
           <div class="picker" aria-label="Add a product from the catalogue">
@@ -712,7 +804,10 @@ interface EnquiryView {
               </div>
               @if (isCatalogueLine(it)) {
                 <div class="item-hint">
-                  @if (isManualPrice(it)) {
+                  @if (it.fromCheckout && isManualPrice(it)) {
+                    Price the customer saw at checkout.
+                    <button type="button" class="link" (click)="resetPrice(it)">Use catalogue price ({{ money(priceFor(it), f.currency) }})</button>
+                  } @else if (isManualPrice(it)) {
                     Price typed by hand.
                     <button type="button" class="link" (click)="resetPrice(it)">Use catalogue price ({{ money(priceFor(it), f.currency) }})</button>
                   } @else {
@@ -744,9 +839,9 @@ interface EnquiryView {
           </div>
         </div>
         <footer>
-          <button type="button" class="btn" (click)="quoteForm.set(null)">Cancel</button>
-          <button type="button" class="btn" (click)="saveQuote('draft')">Save draft</button>
-          <button type="button" class="btn btn-dark" (click)="saveQuote('sent')">Save as sent</button>
+          <button type="button" class="btn" (click)="quoteForm.set(null)" [disabled]="saving()">Cancel</button>
+          <button type="button" class="btn" (click)="saveQuote('draft')" [disabled]="saving()">Save draft</button>
+          <button type="button" class="btn btn-dark" (click)="saveQuote('sent')" [disabled]="saving()">{{ saving() ? 'Saving…' : 'Save as sent' }}</button>
         </footer>
       </div>
     }
@@ -823,6 +918,17 @@ interface EnquiryView {
           @if (v.doc.notes) {
             <h3>Notes / terms</h3>
             <pre class="msg">{{ v.doc.notes }}</pre>
+          }
+          @if (v.chain.quotation?.file; as qf) {
+            <h3>Quotation file <small class="muted">({{ v.chain.quotation!.number }})</small></h3>
+            <ul class="att-list">
+              <li class="att">
+                <span class="att-ext">{{ ext(qf.name) }}</span>
+                <span class="att-text"><strong>{{ qf.name }}</strong><small>Uploaded quotation · {{ size(qf.size) }}</small></span>
+                <button type="button" class="btn btn-sm" (click)="openQuoteFileOf(v.chain.quotation!)">Open</button>
+                <button type="button" class="btn btn-sm" (click)="downloadQuoteFileOf(v.chain.quotation!)">Download</button>
+              </li>
+            </ul>
           }
           @if (snapshotsOf(v.chain.enquiryId).length) {
             <h3>Logo placements <small class="muted">(from {{ v.chain.enquiryRef }})</small></h3>
@@ -1048,6 +1154,14 @@ interface EnquiryView {
       .cust-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 12px; font-size: 0.8rem; }
       .file-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--ui-line); border-radius: 999px; background: #fff; padding: 3px 10px 3px 4px; font: inherit; font-size: 0.76rem; cursor: pointer; }
       .file-chip img { width: 22px; height: 22px; object-fit: cover; border-radius: 50%; }
+      .file-chip.static { cursor: default; }
+      .logo-box { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+      .logo-box img { max-width: 160px; max-height: 120px; object-fit: contain; border: 1px solid var(--ui-line); border-radius: 8px; background: #fff; padding: 6px; }
+      .checkout-totals { margin-top: 10px; max-width: 360px; }
+      .quote-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 6px; padding: 10px 12px; border: 1px dashed var(--ui-line); border-radius: 10px; }
+      .quote-file > b { width: 100%; font-size: 0.86rem; }
+      .quote-file small { width: 100%; }
+      .checkout-note { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--ui-soft); font-size: 0.84rem; }
       .file-chip i { font-style: normal; font-weight: 800; font-size: 0.6rem; background: var(--ui-soft); border-radius: 50%; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; }
       .sample { max-width: 100%; max-height: 260px; display: block; margin-bottom: 8px; border: 1px solid var(--ui-line); border-radius: 8px; background: repeating-conic-gradient(#f3f1ea 0 25%, #fff 0 50%) 0 / 16px 16px; object-fit: contain; }
       textarea, .modal input, .modal select { width: 100%; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--ui-line); border-radius: 8px; font: inherit; font-size: 0.88rem; }
@@ -1183,6 +1297,25 @@ export class AdminSalesDeskComponent implements OnInit {
           : `${text(lg['name'], 120)} · ${sizeLabel(num(lg['sentBytes']))}` +
             (lg['reduced'] ? ` · sent as a smaller copy of ${orig} (${sizeLabel(origBytes)}${px}) to fit the form. Ask the customer for the full-size file if you need it for print.` : '');
       }
+      const spec = (Array.isArray(d['spec']) ? d['spec'] : [])
+        .map((s: Record<string, unknown>) => ({ label: text(s?.['label'], 80), value: text(s?.['value'], 600) }))
+        .filter((s: { label: string; value: string }) => s.label && s.value);
+      const pr = d['pricing'] as Record<string, unknown> | undefined;
+      const pos = (v: unknown) => (num(v) > 0 ? num(v) : undefined);
+      const pricing: CheckoutPricing | null =
+        pr && typeof pr === 'object' && (pos(pr['qty']) || pos(pr['unitPrice']))
+          ? {
+              currency: /^[A-Z]{3}$/.test(text(pr['currency'], 3)) ? text(pr['currency'], 3) : 'GBP',
+              qty: pos(pr['qty']),
+              unitPrice: pos(pr['unitPrice']),
+              addonsPerUnit: pos(pr['addonsPerUnit']),
+              subtotal: pos(pr['subtotal']),
+              vatRate: pos(pr['vatRate']),
+              vat: pos(pr['vat']),
+              totalInc: pos(pr['totalInc']),
+              sample: pr['sample'] === true,
+            }
+          : null;
       map.set(e.id, {
         product: p ? { name: text(p['name'], 120), colour: text(p['colour'], 80), imageUrl: /^https?:\/\/|^\//.test(img) ? img : '' } : undefined,
         sizes: text(d['sizes'], 200),
@@ -1190,6 +1323,9 @@ export class AdminSalesDeskComponent implements OnInit {
         notes,
         logo,
         fullMessage: text(d['message'], 20000),
+        productId: text(p?.['id'], 60),
+        spec,
+        pricing,
       });
     }
     return map;
@@ -1197,6 +1333,11 @@ export class AdminSalesDeskComponent implements OnInit {
 
   detailsOf(id: string): EnquiryView | null {
     return this.detailsByEnquiry().get(id) ?? null;
+  }
+
+  /** The logo the customer uploaded with the inquiry (shown as a picture in the inquiry). */
+  logoOf(id: string): Attachment | null {
+    return this.filesFor(id).find((a) => a.role === 'logo') ?? null;
   }
 
   readonly loading = signal(false);
@@ -1264,6 +1405,11 @@ export class AdminSalesDeskComponent implements OnInit {
 
   readonly selected = signal<Enquiry | null>(null);
   readonly quoteForm = signal<QuoteForm | null>(null);
+  readonly saving = signal(false);
+  readonly quoteFileAccept = QUOTE_FILE_ACCEPT;
+  private readonly quoteFileInput = viewChild<ElementRef<HTMLInputElement>>('quoteFileInput');
+  /** Which inquiry the next picked quotation file is for (when no quotation form is open). */
+  private uploadTarget: { enquiry: Enquiry | null } | null = null;
   notesDraft = '';
 
   readonly products = signal<Product[]>([]);
@@ -1434,22 +1580,119 @@ export class AdminSalesDeskComponent implements OnInit {
         currency: existing.currency,
         notes: existing.notes,
         validUntil: existing.validUntil,
+        file: existing.file ?? null,
+        fileBlob: null,
+        fileChanged: false,
+        fromCheckout: false,
       });
       return;
     }
     const valid = new Date();
     valid.setDate(valid.getDate() + 14);
+    // From an inquiry: the same quantity, unit price, VAT and currency the customer checked out with.
+    const d = e ? this.detailsOf(e.id) : null;
+    const pr = d?.pricing ?? null;
+    const terms = ['Payment: 50% advance, 50% before dispatch. Prices exclude shipping.'];
+    if (d?.sizes) terms.push('Sizes: ' + d.sizes.replace(/,/g, ', '));
+    if (d?.placements) terms.push('Logo placements: ' + d.placements);
+    if (pr?.sample) terms.push('A sample was requested before production.');
     this.quoteForm.set({
       id: null,
       enquiry: e,
       customer: e ? this.store.partyFromEnquiry(e) : this.store.emptyParty(),
       items: [e ? this.lineFromEnquiry(e) : { description: '', qty: 1, unitPrice: 0 }],
-      taxPct: 0,
+      taxPct: pr?.vatRate ?? 0,
       discount: 0,
-      currency: 'GBP',
-      notes: 'Payment: 50% advance, 50% before dispatch. Prices exclude shipping.',
+      currency: pr?.currency ?? 'GBP',
+      notes: terms.join('\n'),
       validUntil: valid.toISOString().slice(0, 10),
+      file: null,
+      fileBlob: null,
+      fileChanged: false,
+      fromCheckout: !!pr,
     });
+  }
+
+  // ---------- Quotation file (upload) ----------
+  /** "Upload quotation file": pick a file, then the quotation form opens with it (for that inquiry, if any). */
+  uploadQuoteFor(e: Enquiry | null) {
+    this.uploadTarget = { enquiry: e };
+    this.quoteFileInput()?.nativeElement.click();
+  }
+
+  /** "Upload file" / "Replace" inside the quotation form. */
+  chooseQuoteFile() {
+    this.uploadTarget = null;
+    this.quoteFileInput()?.nativeElement.click();
+  }
+
+  onQuoteFile(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    const target = this.uploadTarget;
+    this.uploadTarget = null;
+    if (!file) return;
+    if (file.size > QUOTE_FILE_MAX) {
+      this.error.set(`${file.name} is too big (${sizeLabel(file.size)}). The limit is ${sizeLabel(QUOTE_FILE_MAX)}.`);
+      return;
+    }
+    this.error.set('');
+    if (target || !this.quoteForm()) {
+      // a new quotation for that inquiry, with this file
+      this.closeEnquiry();
+      this.closeDoc();
+      this.openQuoteForm(target?.enquiry ?? null);
+    }
+    const f = this.quoteForm();
+    if (!f) return;
+    f.file = { name: file.name, type: file.type || 'application/octet-stream', size: file.size };
+    f.fileBlob = file;
+    f.fileChanged = true;
+    this.quoteForm.set({ ...f });
+  }
+
+  removeFormFile(f: QuoteForm) {
+    f.file = null;
+    f.fileBlob = null;
+    f.fileChanged = true;
+    this.quoteForm.set({ ...f });
+  }
+
+  hasLines(f: QuoteForm): boolean {
+    return f.items.some((i) => i.description.trim());
+  }
+
+  private async quoteFileOf(q: Quotation): Promise<{ name: string; blob: Blob } | null> {
+    if (!q.file) return null;
+    try {
+      const r = await getQuoteFile(q.id);
+      if (r) return { name: r.name || q.file.name, blob: r.blob };
+    } catch {
+      /* reported below */
+    }
+    this.error.set(
+      `The file of ${q.number} is not in this browser (files are kept in the browser they were uploaded in). Upload it again with Edit.`,
+    );
+    return null;
+  }
+
+  async openQuoteFileOf(q: Quotation) {
+    const f = await this.quoteFileOf(q);
+    if (!f) return;
+    const url = URL.createObjectURL(f.blob);
+    // PDFs and pictures open in a new tab; other files (Word, Excel…) download.
+    if (/^(application\/pdf|image\/|text\/plain)/.test(f.blob.type)) {
+      if (!window.open(url, '_blank', 'noopener')) this.error.set('Pop-up blocked. Allow pop-ups, or use Download.');
+    } else {
+      downloadBlob(safeName(f.name), f.blob);
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async downloadQuoteFileOf(q: Quotation) {
+    const f = await this.quoteFileOf(q);
+    if (f) downloadBlob(safeName(f.name), f.blob);
   }
 
   editQuote(q: Quotation) {
@@ -1503,10 +1746,12 @@ export class AdminSalesDeskComponent implements OnInit {
 
   onPrice(it: LineItem) {
     if (it.productId) it.manualPrice = true;
+    it.fromCheckout = false;
   }
 
   resetPrice(it: LineItem) {
     it.manualPrice = false;
+    it.fromCheckout = false;
     it.unitPrice = this.priceFor(it);
   }
 
@@ -1559,10 +1804,14 @@ export class AdminSalesDeskComponent implements OnInit {
       if (i > 0) spec[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
     }
     const num = (v?: string) => Number((v || '').replace(/[^0-9.]/g, '')) || 0;
-    const garment = spec['garment'];
-    const product = garment
-      ? this.products().find((p) => p.name.toLowerCase() === garment.toLowerCase())
-      : undefined;
+    const details = this.detailsOf(e.id);
+    // the checkout summary sent with the inquiry is complete (the message may be cut at 5000 characters)
+    for (const s of details?.spec ?? []) spec[s.label.toLowerCase()] = s.value;
+    const pricing = details?.pricing ?? null;
+    const garment = spec['garment'] || details?.product?.name;
+    const product =
+      (details?.productId && this.products().find((p) => p.id === details.productId)) ||
+      (garment ? this.products().find((p) => p.name.toLowerCase() === garment.toLowerCase()) : undefined);
     const colour = product?.colors?.find((c) => c.name.toLowerCase() === (spec['colour'] || '').toLowerCase());
     const addons: string[] = [];
     if (spec['decoration']) addons.push('decoration:' + spec['decoration']);
@@ -1575,26 +1824,34 @@ export class AdminSalesDeskComponent implements OnInit {
       [garment, spec['colour'], spec['style / neckline'], spec['sleeve'], spec['decoration'], spec['placement'], spec['fabric'], spec['gsm']]
         .filter(Boolean)
         .join(' · ') || (e.segment ? e.segment + ' – custom apparel' : '');
-    const item: LineItem = { description, qty: num(spec['quantity']) || 1, unitPrice: 0 };
+    const item: LineItem = { description, qty: pricing?.qty || num(spec['quantity']) || 1, unitPrice: 0 };
     if (product) {
       item.productId = product.id;
       item.colorId = colour?.id || (product.colors?.find((c) => c.isDefault) || product.colors?.[0])?.id || '';
       item.addons = addons;
+    }
+    // The price the customer saw at checkout comes first (it is what they were quoted on the site);
+    // older inquiries without it fall back to the catalogue price.
+    const checkoutUnit = pricing?.unitPrice || num(spec['unit price (ex vat)']) || num(spec['unit price']);
+    if (checkoutUnit) {
+      item.unitPrice = checkoutUnit;
+      item.fromCheckout = true;
+      if (product) item.manualPrice = true; // keep it when the quantity changes; "Use catalogue price" undoes it
+    } else if (product) {
       item.unitPrice = this.priceFor(item);
-    } else if (num(spec['unit price'])) {
-      item.unitPrice = num(spec['unit price']);
     }
     return item;
   }
 
-  saveQuote(status: QuotationStatus) {
+  /** Saves the quotation (and its file), then shows it, ready to print, export or invoice. */
+  async saveQuote(status: QuotationStatus) {
     const f = this.quoteForm();
-    if (!f) return;
+    if (!f || this.saving()) return;
     if (!f.customer.name.trim()) {
       this.error.set('Customer name is required.');
       return;
     }
-    const items = f.items
+    let items = f.items
       .filter((i) => i.description.trim())
       .map((i) => ({
         ...i,
@@ -1602,11 +1859,16 @@ export class AdminSalesDeskComponent implements OnInit {
         qty: Number(i.qty) || 0,
         unitPrice: Number(i.unitPrice) || 0,
       }));
+    if (!items.length && f.file) {
+      // a quotation that is only the uploaded file
+      items = [{ description: 'As per the attached quotation: ' + f.file.name, qty: 1, unitPrice: 0 }];
+    }
     if (!items.length) {
-      this.error.set('Add at least one line item with a description.');
+      this.error.set('Add at least one line item with a description, or upload a quotation file.');
       return;
     }
     this.error.set('');
+    this.saving.set(true);
     const fields = {
       customer: f.customer,
       items,
@@ -1616,17 +1878,37 @@ export class AdminSalesDeskComponent implements OnInit {
       notes: f.notes,
       validUntil: f.validUntil,
       status,
+      file: f.file,
     };
-    this.quoteForm.set(null);
-    if (f.id) {
-      this.store.updateQuotation(f.id, fields);
-      this.flash('Quotation updated');
-      if (status === 'sent') this.syncEnquiry(f.enquiry?.id ?? null, 'quoted');
-      return;
+    try {
+      let id = f.id;
+      if (id) {
+        this.store.updateQuotation(id, fields);
+      } else {
+        id = this.store.createQuotation({ enquiry: f.enquiry, ...fields }).id;
+      }
+      // the file's bytes go to the browser's file database under the quotation's id
+      if (f.fileChanged) {
+        try {
+          if (f.file && f.fileBlob) {
+            await saveQuoteFile(id, { name: f.file.name, type: f.file.type, size: f.file.size, blob: f.fileBlob });
+          } else if (!f.file) {
+            await deleteQuoteFile(id);
+          }
+        } catch {
+          this.store.updateQuotation(id, { file: null });
+          this.error.set('The quotation was saved, but its file could not be stored in this browser. Open it, choose Edit and upload the file again.');
+        }
+      }
+      const q = this.store.quotations().find((x) => x.id === id);
+      this.quoteForm.set(null);
+      if (status === 'sent' || !f.id) this.syncEnquiry(f.enquiry?.id ?? null, 'quoted');
+      this.flash(f.id ? `${q?.number ?? 'Quotation'} updated` : `${q?.number ?? 'Quotation'} created`);
+      this.closeEnquiry();
+      this.openDoc('quotation', id);
+    } finally {
+      this.saving.set(false);
     }
-    const q = this.store.createQuotation({ enquiry: f.enquiry, ...fields });
-    this.flash(q.number + ' created');
-    this.syncEnquiry(f.enquiry?.id ?? null, 'quoted');
   }
 
   /** Keeps the inquiry's status in step with its quotation / order. */
@@ -1867,13 +2149,18 @@ export class AdminSalesDeskComponent implements OnInit {
       number: d.number,
       createdAt: d.createdAt,
       status,
-      files: this.filesFor(d.enquiryId).map((a) => ({
-        name: a.name,
-        role: roleLabel(a.role),
-        type: a.type,
-        size: a.size,
-        dataUrl: isImageAttachment(a) && !a.garment ? a.dataUrl : undefined, // a logo layer alone is not a picture of the garment
-      })),
+      files: [
+        ...(chain.quotation?.file
+          ? [{ name: chain.quotation.file.name, role: 'Quotation file', type: chain.quotation.file.type, size: chain.quotation.file.size }]
+          : []),
+        ...this.filesFor(d.enquiryId).map((a) => ({
+          name: a.name,
+          role: roleLabel(a.role),
+          type: a.type,
+          size: a.size,
+          dataUrl: isImageAttachment(a) && !a.garment ? a.dataUrl : undefined, // a logo layer alone is not a picture of the garment
+        })),
+      ],
       customer: { ...d.customer },
       enquiryRef: d.enquiryRef,
       meta,
@@ -2019,33 +2306,73 @@ export class AdminSalesDeskComponent implements OnInit {
     this.exportTable(table, file, format);
   }
 
+  /**
+   * The inquiry as a document, like a quotation: the customer, everything they checked out with (garment, colour,
+   * decoration, sizes, placements…), the order line with its prices and VAT, their notes, and their logo and pictures.
+   */
+  private enquiryDoc(e: Enquiry): ExportDoc {
+    const v = this.detailsOf(e.id);
+    const pr = v?.pricing ?? null;
+    const priceLabels = /^(quantity|unit price|subtotal|estimated total|vat|total incl)/i;
+    const meta: Array<[string, string]> = [];
+    if (e.segment) meta.push(['Segment', e.segment]);
+    for (const s of v?.spec ?? []) if (!pr || !priceLabels.test(s.label)) meta.push([s.label, s.value]);
+    if (v?.product && !v.spec.length) meta.push(['Garment', [v.product.name, v.product.colour].filter(Boolean).join(' · ')]);
+    if (v?.sizes) meta.push(['Sizes', v.sizes.replace(/,/g, ', ')]);
+    if (v?.placements && !v.spec.some((s) => /logo placements/i.test(s.label))) meta.push(['Logo placements', v.placements]);
+    if (v?.logo) meta.push(['Logo', v.logo]);
+    for (const n of v?.notes ?? []) meta.push([n.label, n.value]);
+    if (pr?.sample) meta.push(['Sample', 'Requested']);
+    if (e.adminNotes) meta.push(['Internal notes', e.adminNotes]);
+
+    const items: ExportDoc['items'] = [];
+    if (pr && (pr.qty || pr.unitPrice)) {
+      const name = [v?.product?.name, v?.product?.colour].filter(Boolean).join(' · ') || 'Custom apparel';
+      items.push({ description: name, qty: pr.qty || 1, unitPrice: pr.unitPrice || 0 });
+    }
+    const subtotal = pr?.subtotal ?? items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+    const tax = pr?.vat ?? 0;
+    const message = (v?.fullMessage || e.message || '').trim();
+    return {
+      kind: 'Inquiry',
+      number: e.ref,
+      createdAt: e.createdAt,
+      status: e.status,
+      customer: { name: e.name, company: e.company || '', email: e.email, phone: e.phone || '' },
+      enquiryRef: null,
+      meta,
+      items,
+      currency: pr?.currency ?? 'GBP',
+      taxPct: pr?.vatRate ?? 0,
+      subtotal,
+      discount: 0,
+      tax,
+      total: pr?.totalInc ?? subtotal + tax,
+      notes: message ? 'Customer message:\n' + message : '',
+      files: this.filesFor(e.id).map((a) => ({
+        name: a.name,
+        role: roleLabel(a.role),
+        type: a.type,
+        size: a.size,
+        dataUrl: isImageAttachment(a) && !a.garment ? a.dataUrl : undefined,
+      })),
+    };
+  }
+
+  async exportEnquiry(e: Enquiry, format: ExportFormat) {
+    const doc = this.enquiryDoc(e);
+    const base = safeFileName('Inquiry-' + e.ref);
+    if (format === 'print') this.printHtml(docToHtml(doc, true));
+    else if (format === 'pdf') downloadBlob(base + '.pdf', docToPdf(await prepareFilesForPdf(doc)));
+    else if (format === 'word') downloadBlob(base + '.doc', docToWord(doc));
+    else downloadBlob(base + '.csv', docToCsv(doc));
+  }
+
   onEnquiryExport(ev: Event, e: Enquiry) {
     const sel = ev.target as HTMLSelectElement;
     const format = sel.value as ExportFormat | '';
     sel.value = '';
-    if (!format) return;
-    const v = this.detailsOf(e.id);
-    const more: string[][] = v
-      ? [
-          ...(v.product ? [['Garment', [v.product.name, v.product.colour].filter(Boolean).join(' · ')], ['Garment picture', v.product.imageUrl]] : []),
-          ...(v.sizes ? [['Sizes', v.sizes]] : []),
-          ...(v.placements ? [['Logo placements', v.placements]] : []),
-          ...(v.logo ? [['Logo', v.logo]] : []),
-          ...v.notes.map((n) => [n.label, n.value]),
-          ...(v.fullMessage && v.fullMessage !== e.message ? [['Full message', v.fullMessage]] : []),
-        ]
-      : [];
-    const table: ExportTable = {
-      title: 'Inquiry ' + e.ref,
-      subtitle: 'Received ' + fmtDate(e.createdAt),
-      columns: ['Field', 'Value'],
-      rows: [
-        ['Name', e.name], ['Company', e.company || ''], ['Email', e.email], ['Phone', e.phone || ''],
-        ['Segment', e.segment || ''], ['Status', e.status], ['Attachment', e.sampleName || ''],
-        ['Message', e.message || ''], ...more, ['Internal notes', e.adminNotes || ''],
-      ],
-    };
-    this.exportTable(table, 'inquiry-' + e.ref, format);
+    if (format) void this.exportEnquiry(e, format);
   }
 
   // ---------- Backup ----------

@@ -1,5 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import type { Enquiry } from './catalog.service';
+import { deleteQuoteFile } from '../utils/quote-files';
 
 export interface LineItem {
   description: string;
@@ -12,6 +13,8 @@ export interface LineItem {
   addons?: string[];
   /** True once the price was typed by hand; automatic repricing then leaves it alone. */
   manualPrice?: boolean;
+  /** True when the line (and its price) came from what the customer checked out with. */
+  fromCheckout?: boolean;
 }
 
 /** Every document that belongs to the same piece of business. */
@@ -53,9 +56,18 @@ interface DocBase {
   createdAt: string;
 }
 
+/** A file uploaded as (part of) the quotation; its bytes are kept in the browser's file database (quote-files). */
+export interface QuoteFileInfo {
+  name: string;
+  type: string;
+  size: number;
+}
+
 export interface Quotation extends DocBase {
   status: QuotationStatus;
   validUntil: string;
+  /** Set when a quotation file (PDF, Word, picture…) was uploaded for it. */
+  file?: QuoteFileInfo | null;
 }
 
 export interface Invoice extends DocBase {
@@ -233,6 +245,7 @@ export class SalesDeskStore {
     notes: string;
     validUntil: string;
     status: QuotationStatus;
+    file?: QuoteFileInfo | null;
   }): Quotation {
     const q: Quotation = {
       id: this.uid(),
@@ -247,6 +260,7 @@ export class SalesDeskStore {
       notes: input.notes,
       validUntil: input.validUntil,
       status: input.status,
+      file: input.file ?? null,
       createdAt: new Date().toISOString(),
     };
     this.quotations.update((l) => [q, ...l]);
@@ -260,8 +274,10 @@ export class SalesDeskStore {
   }
 
   deleteQuotation(id: string) {
+    const had = this.quotations().find((q) => q.id === id)?.file;
     this.quotations.update((l) => l.filter((q) => q.id !== id));
     this.persist();
+    if (had) void deleteQuoteFile(id).catch(() => undefined);
   }
 
   // ---- Invoices ----
