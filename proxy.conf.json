@@ -3,16 +3,12 @@
     "target": "https://threadgaff.rafehahmad.com",
     "secure": false,
     "changeOrigin": true,
-    "logLevel": "debug",
-    "timeout": 60000,
-    "proxyTimeout": 60000
+    "logLevel": "debug"
   },
   "/uploads": {
     "target": "https://threadgaff.rafehahmad.com",
     "secure": false,
     "changeOrigin": true,
-    "logLevel": "debug",
-    "timeout": 60000,
-    "proxyTimeout": 60000
+    "logLevel": "debug"
   }
 }

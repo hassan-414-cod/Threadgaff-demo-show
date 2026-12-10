@@ -5580,7 +5580,8 @@ export class AdminProductEditorComponent implements OnChanges {
     };
     const status = e?.status ?? e?.error?.statusCode;
     if (!status || status === 0) {
-      return 'Cannot reach the API right now (timeout). Check your connection and try Save again.';
+      // no answer at all: the connection dropped (there is no time limit in the app)
+      return 'The connection to the server dropped before it answered. Your changes may already be saved: reload the product to check, then Save again if anything is missing.';
     }
     if (status === 401) {
       return 'Session expired — sign out, sign in again, then retry Save.';
